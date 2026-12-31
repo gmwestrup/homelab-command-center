@@ -1,0 +1,45 @@
+# Two services share one database file in ./data.
+#   web       serves the interface on 127.0.0.1:8080 and requires CC_PASSWORD.
+#   collector runs checks, scans and (optionally) container snapshots on an interval.
+#
+# Create a .env file next to this file with at least:
+#   CC_PASSWORD=choose-a-long-password
+#
+# Edit the values marked "your" below before the first start.
+
+x-common: &common
+  build: .
+  image: command-center:0.1.0
+  restart: unless-stopped
+  volumes:
+    - ./data:/app/data
+
+services:
+  web:
+    <<: *common
+    container_name: command-center-web
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      CC_PASSWORD: "${CC_PASSWORD:?Set CC_PASSWORD in .env}"
+      CC_USERNAME: "admin"
+
+  collector:
+    <<: *common
+    container_name: command-center-collector
+    # Host networking lets the neighbor table show your real LAN.
+    network_mode: host
+    command: ["python", "-m", "command_center", "watch", "--interval", "300"]
+    environment:
+      CC_DB: /app/data/command-center.db
+      # Your services, as Name=URL or Name=host:port, comma-separated.
+      CC_SERVICES: "Router=http://192.168.1.1,NAS=192.168.1.10:445"
+      # Your authorized scan ranges. Keep it as small as you can.
+      CC_SCAN_NETWORKS: "192.168.1.0/24"
+      # Container snapshots are off by default. Set to 1 to enable.
+      CC_DOCKER: "0"
+    # To enable container snapshots, set CC_DOCKER to "1" above and uncomment:
+    # volumes:
+    #   - ./data:/app/data
+    #   - /var/run/docker.sock:/var/run/docker.sock:ro
+    # A read-only mount does not limit what the Docker API can do. See SECURITY.md.
