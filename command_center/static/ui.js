@@ -1,0 +1,167 @@
+const categories=['Unknown','Computer','NAS / Server','Network equipment','IoT','Security','Entertainment','Peripheral','Other'];
+const statuses=['Active','Spare','Repair','Retired','Unknown'];
+const $=id=>document.getElementById(id);
+let assets=[], editing=null;
+const specs=[['name','Friendly name','text'],['category','Category',categories],['manufacturer','Manufacturer','text'],['model','Model','text'],['serial','Serial number','text'],['location','Physical location','text'],['owner','Owner','text'],['status','Lifecycle status',statuses],['ip','IP address','text'],['mac','MAC address','text'],['purchase_date','Purchase date','date'],['warranty_end','Warranty ends','date'],['tags','Tags (comma-separated)','text'],['notes','Notes','textarea']];
+function el(tag,value,cls){const node=document.createElement(tag);if(value!=null)node.textContent=value;if(cls)node.className=cls;return node;}
+function options(select,values){for(const value of values){let o=el('option',value);o.value=value;select.append(o);}}
+options($('category'),categories);options($('status'),statuses);
+for(const [key,label,type] of specs){const wrap=el('label',label,key==='notes'?'wide':'');let field=el(Array.isArray(type)?'select':type==='textarea'?'textarea':'input');field.name=key;field.id='field-'+key;if(Array.isArray(type))options(field,type);else if(type!=='textarea')field.type=type;if(key==='name')field.required=true;wrap.append(field);$('fields').append(wrap);}
+async function request(url,options){const response=await fetch(url,options);const data=await response.json();if(!response.ok)throw Error(data.error||'Request failed');return data;}
+async function load(){try{assets=await request('/api/assets');render();}catch(e){$('message').textContent=e.message;}}
+function render(){const query=$('search').value.toLowerCase(),category=$('category').value,status=$('status').value;
+ const filtered=assets.filter(a=>(!category||a.category===category)&&(!status||a.status===status)&&Object.values(a).join(' ').toLowerCase().includes(query));
+ $('total').textContent=assets.length;$('unknown').textContent=assets.filter(a=>a.category==='Unknown').length;$('active').textContent=assets.filter(a=>a.status==='Active').length;
+ const limit=new Date();limit.setDate(limit.getDate()+90);const dateLimit=limit.toISOString().slice(0,10);$('warranty').textContent=assets.filter(a=>a.warranty_end&&a.warranty_end<=dateLimit&&a.status!=='Retired').length;
+ $('demo').hidden=!assets.some(a=>a.source==='DEMO');$('count').textContent=`Showing ${filtered.length} of ${assets.length} assets`;$('rows').replaceChildren();$('empty').hidden=filtered.length>0;
+ for(const a of filtered){let tr=el('tr'),first=el('td');first.append(el('div',a.name,'asset-name'),el('div',[a.manufacturer,a.model,a.tags].filter(Boolean).join(' · ')||'No additional details','sub'));tr.append(first,el('td',a.category),el('td',a.location||'—'),el('td',a.ip||a.mac||'—'));let state=el('td');state.append(el('span',a.status,'pill '+a.status.toLowerCase()));tr.append(state,el('td',a.source));let end=el('td'),button=el('button','Edit');button.onclick=()=>openEditor(a);end.append(button);tr.append(end);$('rows').append(tr);}}
+function openEditor(asset){editing=asset||null;$('form-title').textContent=asset?'Edit asset':'Add asset';$('error').textContent='';for(const [key,,type] of specs){$('field-'+key).value=asset?.[key]??(Array.isArray(type)?(key==='status'?'Active':'Unknown'):'');}$('editor').showModal();$('field-name').focus();}
+$('add').onclick=()=>openEditor();$('close').onclick=$('cancel').onclick=()=>$('editor').close();
+for(const id of ['search','category','status'])$(id).addEventListener('input',render);
+$('form').addEventListener('submit',async event=>{event.preventDefault();const data=Object.fromEntries(new FormData(event.target));data.source=editing?.source||'Manual';try{await request(editing?'/api/assets/'+encodeURIComponent(editing.id):'/api/assets',{method:editing?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});$('editor').close();$('message').textContent='Asset saved.';await load();}catch(e){$('error').textContent=e.message;}});
+$('import').addEventListener('change',async()=>{const file=$('import').files[0];if(!file)return;try{const result=await request('/api/import',{method:'POST',headers:{'Content-Type':'text/csv'},body:await file.text()});$('message').textContent=`Imported ${result.added}; skipped ${result.skipped} duplicate IDs.`+(result.errors.length?'\n'+result.errors.join('\n'):'');await load();}catch(e){$('message').textContent=e.message;}finally{$('import').value='';}});
+function postJson(url, data) {
+  return request(url, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(data),
+  });
+}
+
+async function loadObservations() {
+  try {
+    const devices = await request('/api/discovery');
+    const pending = devices.filter(device => !device.asset_id).length;
+    $('observation-count').textContent = devices.length ? `${pending} awaiting identification · ${devices.length} interfaces` : '';
+    $('observation-table').hidden = !devices.length;
+    $('observation-empty').hidden = !!devices.length;
+    $('observation-rows').replaceChildren(...devices.map(device => {
+      const row = el('tr');
+      const identity = el('td');
+      identity.append(el('div', device.hostname || device.mac, 'asset-name'));
+      if (device.hostname) identity.append(el('div', device.mac, 'sub'));
+      const imported = el('td', device.imported_at);
+      imported.append(el('div', device.source, 'sub'));
+      const actions = el('td');
+      const review = el('button', device.asset_id ? 'View' : 'Review');
+      review.onclick = () => openReview(device);
+      actions.append(review);
+      row.append(identity, el('td', device.network), el('td', device.ip), imported,
+        el('td', device.asset_name || 'Awaiting review'), actions);
+      return row;
+    }));
+  } catch (error) {
+    $('observation-message').textContent = error.message;
+  }
+}
+
+const importDialog = $('observation-import');
+const reviewDialog = $('observation-review');
+let reviewedDevice = null;
+let historyRequest = 0;
+
+document.querySelectorAll('[data-close]').forEach(button => {
+  button.onclick = () => $(button.dataset.close).close();
+});
+
+$('open-observation-import').onclick = () => {
+  $('observation-import-error').textContent = '';
+  importDialog.showModal();
+};
+$('observation-import-form').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const {file, network, source} = Object.fromEntries(new FormData(form));
+  const submit = event.submitter;
+  submit.disabled = true;
+  $('observation-import-error').textContent = '';
+  try {
+    if (file.size > 1_000_000) throw Error('Choose a CSV file of 1 MB or less.');
+    const result = await postJson('/api/discovery/import', {network, source, csv: await file.text()});
+    const details = result.errors.slice(0, 20);
+    if (result.rejected > details.length) details.push(`${result.rejected - details.length} more rejected rows.`);
+    $('observation-message').textContent = [
+      `Imported ${result.added} observations · ${result.skipped} duplicate rows · ${result.rejected} rejected rows`,
+      ...details,
+    ].join('\n');
+    form.elements.file.value = '';
+    importDialog.close();
+    await loadObservations();
+  } catch (error) {
+    $('observation-import-error').textContent = error.message;
+  } finally {
+    submit.disabled = false;
+  }
+};
+
+options($('review-category'), categories);
+function updateReviewAction() {
+  const creating = $('review-action').value === 'create';
+  $('review-existing').hidden = creating;
+  $('review-asset').disabled = creating;
+  $('review-new').hidden = !creating;
+  $('review-new').querySelectorAll('input, select').forEach(field => {
+    field.disabled = !creating || !!reviewedDevice?.asset_id;
+  });
+}
+$('review-action').onchange = updateReviewAction;
+
+async function openReview(device) {
+  reviewedDevice = device;
+  const requestId = ++historyRequest;
+  const form = $('observation-review-form');
+  form.reset();
+  $('review-interface').textContent = [device.mac, device.network, device.hostname].filter(Boolean).join(' · ');
+  $('review-linked').hidden = !device.asset_id;
+  $('review-linked').textContent = device.asset_name ? `Linked to ${device.asset_name}` : '';
+  $('review-assignment').hidden = !!device.asset_id;
+  $('review-confirm').hidden = !!device.asset_id;
+  $('review-close').textContent = device.asset_id ? 'Close' : 'Cancel';
+  $('observation-review-error').textContent = '';
+  const select = $('review-asset');
+  const placeholder = el('option', 'Choose an asset');
+  placeholder.value = '';
+  select.replaceChildren(placeholder, ...assets.map(asset => {
+    const option = el('option', [asset.name, asset.serial, asset.location, asset.mac].filter(Boolean).join(' · '));
+    option.value = asset.id;
+    return option;
+  }));
+  $('review-action').value = assets.length ? 'link' : 'create';
+  updateReviewAction();
+  $('observation-history').replaceChildren();
+  $('history-status').textContent = 'Loading history…';
+  reviewDialog.showModal();
+  try {
+    const history = await request(`/api/discovery/${device.id}/history`);
+    if (requestId !== historyRequest) return;
+    $('history-status').textContent = '';
+    $('observation-history').replaceChildren(...history.map(item => el('li',
+      [item.imported_at, item.source, item.ip, item.hostname].filter(Boolean).join(' · '))));
+  } catch (error) {
+    if (requestId === historyRequest) $('history-status').textContent = error.message;
+  }
+}
+
+$('observation-review-form').onsubmit = async event => {
+  event.preventDefault();
+  const device = reviewedDevice;
+  if (!device || device.asset_id) return;
+  const values = Object.fromEntries(new FormData(event.currentTarget));
+  const payload = $('review-action').value === 'create' ? {new_asset: values} : {asset_id: values.asset_id};
+  const submit = $('review-confirm');
+  submit.disabled = true;
+  $('observation-review-error').textContent = '';
+  try {
+    await postJson(`/api/discovery/${device.id}/identify`, payload);
+    if (reviewedDevice === device) reviewDialog.close();
+    $('observation-message').textContent = 'Device identity confirmed.';
+    await Promise.all([load(), loadObservations()]);
+  } catch (error) {
+    if (reviewedDevice === device) $('observation-review-error').textContent = error.message;
+  } finally {
+    submit.disabled = false;
+  }
+};
+
+load();
+loadObservations();

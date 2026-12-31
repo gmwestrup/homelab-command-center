@@ -1,2 +1,1 @@
--r requirements.txt
-pytest>=8
+# Tests run with the standard library only: python tests/test_smoke.py

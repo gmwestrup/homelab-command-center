@@ -13,7 +13,22 @@ import re
 import subprocess
 import sys
 
-from .identity import Observation, normalize_mac
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Observation:
+    ip: str | None = None
+    mac: str | None = None
+    hostname: str | None = None
+    source: str = "scan"
+
+
+def normalize_mac(raw: str) -> str:
+    mac = raw.strip().lower().replace("-", ":")
+    if not re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", mac):
+        raise ValueError(f"invalid MAC address: {raw!r}")
+    return mac
 
 MIN_PREFIXLEN = 16  # refuse scope ranges broader than a /16
 

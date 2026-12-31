@@ -1,32 +1,30 @@
 # Roadmap
 
-The vision comes from the HomeOps overall design document. The plan is staged so each release is usable on its own.
-
 ## 0.1.0 (this release)
-- Device inventory from the neighbor table (Linux `ip neigh`, Windows `arp -a`, or a saved dump)
-- Stable asset IDs, address history, and labeled facts (discovered, inferred, confirmed)
-- Service checks for HTTP(S) URLs and TCP ports
+- Asset register with lifecycle and warranty fields, and CSV exchange
+- Device review queue from router, DHCP and ARP scan observations
+- Service checks and a status page
 - Read-only Docker container snapshot (opt-in)
-- Password login (HTTP Basic) required for any non-loopback address
-- Docker image and Windows run from source
+- Localhost by default, password required for network access
 
 ## 0.2.0
+- Undo a link, and reassign a device to a different asset, with history
 - Merge assets when a device changes its MAC address
-- Container start, stop and restart actions, with confirmation
-- Import an existing Compose project and check it for port and volume conflicts
-- Alert when a service goes down (ntfy or email webhook)
+- Warranty and lifecycle reminders
+- Alerts when a service goes down (ntfy or email webhook)
 
 ## 0.3.0
+- Network and IP address records, with VLAN and subnet locations
+- QR labels for assets
 - Media pipeline view: track a download from request to import (SABnzbd, Sonarr, Radarr, Audiobookshelf)
-- Cross-application checks, such as a finished download that never imported
 
 ## Later
-- Backup and recovery status, including Compose and config backups
-- Certificate and domain expiry, Cloudflare tunnels
+- Read-only adapters for routers and switches that offer a supported API, verified per model
+- Accounts, roles and an audit log
+- HTTPS support and a Docker edition for production use
+- Backup and recovery status for Compose and configuration files
 - Topology map from confirmed links
-- Optional automation rules with a dry-run preview
-- Windows executable and NAS packages
 
 ## Not planned
-- A replacement for Portainer or a dashboard launcher
-- Storing credentials in plain text in the database
+- Changing network or container settings from this tool
+- A replacement for a dashboard launcher

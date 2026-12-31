@@ -9,9 +9,6 @@ RUN apt-get update \
 COPY --from=docker:cli /usr/local/bin/docker /usr/local/bin/docker
 
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
 COPY command_center ./command_center
 RUN useradd --create-home commandcenter \
     && mkdir -p /app/data \

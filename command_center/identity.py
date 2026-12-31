@@ -1,98 +1,180 @@
-"""Matches network observations to inventory assets.
+"""Observation review: network devices wait here until a person links them to an asset.
 
-Rules, in order:
-1. A MAC address is the strongest key. Same MAC means same asset, even if the
-   IP address changed.
-2. Without a MAC, a unique hostname can match an asset. This is recorded as an
-   inferred match.
-3. Without a MAC or hostname, an IP can match an asset that has no MAC. This is
-   a weak match and is recorded as one. IP alone never creates a confirmed link.
-4. Anything else creates a new asset.
-
-Every fact is stored with its confidence level: discovered, inferred, or confirmed.
+Observations come from router or DHCP CSV files, or from an ARP scan of ranges you
+list. Each interface is keyed by network label and normalized MAC address. Its IP
+address is recorded as history and never used as an identity on its own. Linking an
+interface to an asset is always a person's decision, and a confirmed link is never
+changed by a later import.
 """
 
 from __future__ import annotations
 
+import csv
+import io
+import ipaddress
 import re
-from dataclasses import dataclass
+import sqlite3
+from typing import Any
 
-from .db import Database, utcnow
-from .oui import is_locally_administered, vendor_for_mac
+from .db import Database
+from .oui import vendor_for_mac
+from .register import insert_asset, normalize
 
-MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
-
-
-@dataclass(frozen=True)
-class Observation:
-    ip: str | None = None
-    mac: str | None = None
-    hostname: str | None = None
-    source: str = "scan"
+SOURCES = ("Router", "DHCP", "ARP scan", "Other")
 
 
-def normalize_mac(raw: str) -> str:
-    mac = raw.strip().lower().replace("-", ":")
-    if not MAC_RE.match(mac):
-        raise ValueError(f"invalid MAC address: {raw!r}")
-    return mac
+class LinkConflict(ValueError):
+    pass
 
 
-def _resolve(db: Database, obs: Observation, mac: str | None) -> tuple[str | None, str | None]:
-    """Return (asset_id, basis). basis is None for a MAC match or no match."""
-    if mac:
-        return db.find_asset_by_address("mac", mac), None
-    if obs.hostname:
-        found = db.find_asset_by_hostname(obs.hostname)
-        if found:
-            return found, "hostname match (inferred)"
-    if obs.ip:
-        found = db.find_asset_by_unverified_ip(obs.ip)
-        if found:
-            return found, "IP address only (weak; not proof of identity)"
-    return None, None
+def observation_rows(content: str) -> tuple[list[tuple[str, str, str]], list[str], int]:
+    """Parse observation CSV. Returns (accepted rows, row errors, duplicate count)."""
+    reader = csv.DictReader(io.StringIO(content.lstrip("\ufeff"), newline=""), strict=True)
+    required, allowed = {"mac", "ip"}, {"mac", "ip", "hostname"}
+    rows: set[tuple[str, str, str]] = set()
+    accepted: list[tuple[str, str, str]] = []
+    errors: list[str] = []
+    skipped = 0
+    try:
+        headers = reader.fieldnames or []
+        if len(set(headers)) != len(headers) or not required <= set(headers) <= allowed:
+            raise ValueError("Use unique CSV headers mac, ip and optional hostname")
+        for row in reader:
+            line = reader.line_num
+            if None in row or None in row.values():
+                errors.append(f"Line {line}: Wrong number of columns")
+                continue
+            mac = row["mac"].strip().lower()
+            if not re.fullmatch(
+                r"(?:[0-9a-f]{12}|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}|(?:[0-9a-f]{2}-){5}[0-9a-f]{2}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4})",
+                mac,
+            ):
+                errors.append(f"Line {line}: Invalid MAC address")
+                continue
+            digits = re.sub(r"[:.\-]", "", mac)
+            if digits == "000000000000" or int(digits[:2], 16) & 1:
+                errors.append(f"Line {line}: MAC must be a unicast address")
+                continue
+            try:
+                ip = ipaddress.ip_address(row["ip"].strip())
+                if getattr(ip, "scope_id", None):
+                    raise ValueError
+            except ValueError:
+                errors.append(f"Line {line}: Invalid IP address")
+                continue
+            hostname = row.get("hostname", "").strip()
+            if hostname and not re.fullmatch(r"[A-Za-z0-9_.-]{1,253}", hostname):
+                errors.append(f"Line {line}: Invalid hostname")
+                continue
+            entry = (":".join(digits[i:i + 2] for i in range(0, 12, 2)), str(ip), hostname)
+            if entry in rows:
+                skipped += 1
+                continue
+            rows.add(entry)
+            accepted.append(entry)
+    except csv.Error:
+        raise ValueError(f"Malformed CSV near line {reader.line_num}") from None
+    return accepted, errors, skipped
 
 
-def process_observations(
-    db: Database,
-    observations: list[Observation],
-    *,
-    now: str | None = None,
-    oui_table: dict[str, str] | None = None,
-) -> list[str]:
-    """Record observations and return the asset IDs they were matched to."""
-    now = now or utcnow()
-    touched: list[str] = []
-    for obs in observations:
-        mac = normalize_mac(obs.mac) if obs.mac else None
-        if mac is None and obs.ip is None:
-            continue
+def import_observations(db: Database, data: dict[str, Any]) -> dict[str, Any]:
+    network, source, content = (data.get(key) for key in ("network", "source", "csv"))
+    if not all(isinstance(value, str) for value in (network, source, content)):
+        raise ValueError("Network, source and CSV are required")
+    network, source = network.strip().lower(), source.strip()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_. /-]{0,79}", network):
+        raise ValueError("Enter a network label of up to 80 characters")
+    if source not in SOURCES:
+        raise ValueError("Choose Router, DHCP, ARP scan or Other as the source")
+    rows, errors, skipped = observation_rows(content)
+    with db.connect() as conn:
+        batch = conn.execute(
+            "INSERT INTO observation_imports (network, source, added, skipped, rejected) VALUES (?, ?, ?, ?, ?)",
+            (network, source, len(rows), skipped, len(errors)),
+        ).lastrowid
+        for mac, ip, hostname in rows:
+            conn.execute(
+                "INSERT INTO observed_interfaces (network, mac) VALUES (?, ?) ON CONFLICT(network, mac) DO NOTHING",
+                (network, mac),
+            )
+            conn.execute(
+                """INSERT INTO observations (interface_id, import_id, ip, hostname)
+                   SELECT id, ?, ?, ? FROM observed_interfaces WHERE network = ? AND mac = ?""",
+                (batch, ip, hostname, network, mac),
+            )
+    return {"added": len(rows), "skipped": skipped, "rejected": len(errors), "errors": errors}
 
-        asset_id, basis = _resolve(db, obs, mac)
-        if asset_id is None:
-            asset_id = db.create_asset(now)
 
-        db.touch_asset(asset_id, now)
-        if obs.ip:
-            db.touch_address(asset_id, "ip", obs.ip, now)
-        if basis:
-            db.set_attribute(asset_id, "identity_basis", basis, "inferred", "matcher", now)
-        if mac:
-            db.touch_address(asset_id, "mac", mac, now)
-            if is_locally_administered(mac):
-                db.set_attribute(
-                    asset_id, "mac_type", "locally administered (randomized or virtual)",
-                    "inferred", "mac-address", now,
+def observed_devices(db: Database, oui_table: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    with db.connect() as conn:
+        devices = [
+            dict(row)
+            for row in conn.execute(
+                """
+                SELECT i.id, i.network, i.mac, i.asset_id, a.name AS asset_name,
+                       o.ip, o.hostname, b.source, b.imported_at
+                FROM observed_interfaces AS i
+                JOIN observations AS o ON o.id = (
+                    SELECT id FROM observations WHERE interface_id = i.id ORDER BY id DESC LIMIT 1
                 )
-            else:
-                db.set_attribute(
-                    asset_id, "mac_type", "vendor-assigned", "discovered", "mac-address", now,
-                )
-                vendor = vendor_for_mac(mac, oui_table or {})
-                if vendor:
-                    db.set_attribute(asset_id, "manufacturer", vendor, "inferred", "oui-prefix", now)
-        if obs.hostname:
-            db.set_attribute(asset_id, "hostname", obs.hostname, "discovered", obs.source, now)
+                JOIN observation_imports AS b ON b.id = o.import_id
+                LEFT JOIN assets AS a ON a.id = i.asset_id
+                ORDER BY i.asset_id IS NOT NULL, o.id DESC
+                """
+            )
+        ]
+    for device in devices:
+        # A vendor is a suggestion from the MAC prefix, shown beside the MAC, never a link.
+        device["vendor"] = vendor_for_mac(device["mac"], oui_table or {}) or ""
+    return devices
 
-        touched.append(asset_id)
-    return touched
+
+def observation_history(db: Database, interface_id: int) -> list[dict[str, Any]]:
+    with db.connect() as conn:
+        history = [
+            dict(row)
+            for row in conn.execute(
+                """
+                SELECT o.ip, o.hostname, b.source, b.imported_at
+                FROM observations AS o JOIN observation_imports AS b ON b.id = o.import_id
+                WHERE o.interface_id = ? ORDER BY o.id DESC
+                """,
+                (interface_id,),
+            )
+        ]
+    if not history:
+        raise KeyError("Observed interface not found")
+    return history
+
+
+def identify(db: Database, interface_id: int, data: dict[str, Any]) -> dict[str, str]:
+    """Link an observed interface to an existing asset, or create a new asset from it."""
+    existing, new = data.get("asset_id"), data.get("new_asset")
+    if existing is not None and isinstance(existing, str) and existing and new is None:
+        record = None
+    elif existing is None and isinstance(new, dict):
+        record = normalize({
+            "name": new.get("name"), "category": new.get("category"),
+            "manufacturer": new.get("manufacturer"), "location": new.get("location"),
+            "source": "Observation review",
+        })
+    else:
+        raise ValueError("Choose an existing asset or enter a new asset")
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        interface = conn.execute(
+            "SELECT asset_id FROM observed_interfaces WHERE id = ?", (interface_id,)
+        ).fetchone()
+        if interface is None:
+            raise KeyError("Observed interface not found")
+        if interface["asset_id"] is not None:
+            if existing == interface["asset_id"]:
+                return {"asset_id": existing}
+            raise LinkConflict("This interface is already linked to an asset")
+        if record is not None:
+            insert_asset(conn, record)
+            existing = record["id"]
+        elif not conn.execute("SELECT 1 FROM assets WHERE id = ?", (existing,)).fetchone():
+            raise KeyError("Asset not found")
+        conn.execute("UPDATE observed_interfaces SET asset_id = ? WHERE id = ?", (existing, interface_id))
+    return {"asset_id": existing}

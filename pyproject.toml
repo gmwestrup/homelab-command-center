@@ -5,13 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "homelab-command-center"
 version = "0.1.0"
-description = "Homelab Command Center: inventory, service checks and container status for a homelab"
+description = "Homelab Command Center: asset register, device review, service checks and container status"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["flask>=3.0", "waitress>=3.0"]
-
-[project.optional-dependencies]
-dev = ["pytest>=8"]
+dependencies = []
 
 [project.scripts]
 command-center = "command_center.cli:main"
@@ -19,5 +16,5 @@ command-center = "command_center.cli:main"
 [tool.setuptools]
 packages = ["command_center"]
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]
+[tool.setuptools.package-data]
+command_center = ["static/*"]

@@ -1,17 +1,11 @@
-# Python
-__pycache__/
-*.py[cod]
-*.egg-info/
-build/
-dist/
-.venv/
-.pytest_cache/
-
-# Runtime data created by the tool
 data/
+__pycache__/
+*.pyc
 *.db
 *.db-wal
 *.db-shm
+*.sqlite3
 *.log
 exports/
 reports/
+.env

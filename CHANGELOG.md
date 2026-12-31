@@ -2,25 +2,33 @@
 
 ## [Unreleased]
 
+### Added
+- Brand kit in `brand/`: icon, logos and social banner. The icon is now used in the app and as its browser tab icon.
+
+### Changed
+- Requires Python 3.10 or later. CI runs on 3.10 and 3.12.
+
+### Fixed
+- The status page now uses the full width instead of the narrow sidebar column.
+
 ## [0.1.0] - 2026-12-31
 
 ### Added
-- Inventory from the neighbor table: `ip -4 neigh show` on Linux and `arp -a` on Windows, or a saved dump.
-- Asset records with stable IDs (`HCC-…`), not tied to IP or MAC. IP and MAC history with first-seen and last-seen times.
-- Identity matching by MAC first, then a unique hostname, then a weak IP-only match, all recorded as such.
-- Confidence levels (discovered, inferred, confirmed) on every attribute. User-confirmed facts are never overwritten by a scan.
-- Vendor lookup from a user-supplied OUI table, skipped for locally administered MACs.
-- Scope limits: only listed IPv4 ranges, refused if broader than /16.
-- Service checks for HTTP(S) URLs and TCP ports, with a bounded history.
+- Asset register with stable IDs, lifecycle status, warranty and purchase dates, and tags. Stored in the same schema as TechInventory, so existing TechInventory databases open unchanged.
+- CSV import and export for assets, with row-level errors and duplicate-ID skipping.
+- Device review queue for observations from router or DHCP CSVs and from ARP scans. Devices link to an asset only when a person chooses.
+- Scans and imports never create assets, and IP addresses are never used as identity.
+- Service checks for HTTP(S) URLs and TCP ports, with bounded history, and a status page.
 - Read-only Docker container snapshot, off unless `CC_DOCKER=1`.
-- Web interface and JSON API. Read-only, except for confirming a fixed set of attributes and starting checks or snapshots.
-- Password login (HTTP Basic) for everything except `/api/health`. The server refuses to start on a network address without `CC_PASSWORD`.
-- `watch` command for periodic checks, snapshots and scans.
-- Demo data, clearly marked as sample data.
+- Localhost-only by default. A password (HTTP Basic) is required before listening on a network address.
+- Origin and Host checks on writes.
+- `watch` command for periodic checks, snapshots and scans. Scans are recorded only when the device list changes.
+- Demo data, clearly labeled as sample data.
+- Standard-library web server. No third-party packages.
 - Docker image and a Compose file with separate web and collector services.
 
 ### Known limitations
-- IPv4 only. No active probing yet.
+- IPv4 only for scanning. No active probing yet.
 - The Windows `arp -a` parser was tested against sample text, not a live Windows machine.
+- No accounts or roles. One shared login.
 - Login uses HTTP Basic over plain HTTP. Use HTTPS in front of it on untrusted networks.
-- The container snapshot requires Docker daemon access.

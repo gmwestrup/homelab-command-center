@@ -1,23 +1,26 @@
 # Contributing
 
-Thanks for looking. Keep changes small and tested.
+Keep changes small and tested.
 
 ## Invariants (a change must never break these)
-- Scans only read the neighbor table or a dump. They never send packets to hosts outside the listed ranges.
-- A user-confirmed fact is never overwritten by a scan.
-- The container feature only reads (`docker ps`). It never starts, stops, or changes a container.
+- A scan or import never creates an asset. Only a person links an observed device to an asset.
+- An IP address is never used as a permanent identity.
+- A confirmed fact or link is never overwritten by a later import or scan.
+- Scans only read the neighbor table or a file. They never send packets to hosts outside the listed ranges.
+- Container code only reads (`docker ps`). It never starts, stops or changes a container.
 - The server never listens on a network address without a password.
 - Demo data is always labeled as sample data.
+- The tool stays on the Python standard library, unless a change is discussed first.
 
 ## Before you open a pull request
 ```bash
-python -m pytest -q
+python tests/test_smoke.py
 ```
 
 ## Do not send
-- Real IP addresses, MAC addresses, hostnames, or screenshots from your own network. Use `192.0.2.0/24` and `02:00:00:00:00:xx`.
+- Real IP addresses, MAC addresses, hostnames, serial numbers, or screenshots from your own network. Use `192.0.2.0/24` and `02:00:00:00:00:xx`.
 - Passwords, API keys, or the contents of `data/`.
 - Changes that scan or contact hosts outside an explicit range.
 
 ## Bug reports
-Include the version, your platform (Linux, Windows, Docker), the command you ran, and a sanitized error message.
+Include the version, your platform (Windows, Linux, Docker), the command you ran, and a sanitized error message.
