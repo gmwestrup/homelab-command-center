@@ -1,15 +1,11 @@
 # Changelog
 
+All notable changes to this project are documented here.
+
+Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project uses [Semantic Versioning](https://semver.org/).
+
 ## [Unreleased]
-
-### Added
-- Brand kit in `brand/`: icon, logos and social banner. The icon is now used in the app and as its browser tab icon.
-
-### Changed
-- Requires Python 3.10 or later. CI runs on 3.10 and 3.12.
-
-### Fixed
-- The status page now uses the full width instead of the narrow sidebar column.
 
 ## [0.1.0] - 2026-12-31
 
@@ -25,10 +21,17 @@
 - `watch` command for periodic checks, snapshots and scans. Scans are recorded only when the device list changes.
 - Demo data, clearly labeled as sample data.
 - Standard-library web server. No third-party packages.
-- Docker image and a Compose file with separate web and collector services.
+- Windows program (`HomelabCommandCenter-v0.1.0.exe`) that opens the app in your browser. It keeps its data in your local app data folder.
+- Docker image for Intel/AMD and ARM, and a Compose file with separate web and collector services. All settings live in one `.env` file.
+- Brand kit in `brand/`: icon, logos and social banner.
+- Automatic releases and Docker image publishing. See [RELEASING.md](RELEASING.md).
 
 ### Known limitations
 - IPv4 only for scanning. No active probing yet.
 - The Windows `arp -a` parser was tested against sample text, not a live Windows machine.
 - No accounts or roles. One shared login.
 - Login uses HTTP Basic over plain HTTP. Use HTTPS in front of it on untrusted networks.
+- The Windows program is not code-signed, so Windows may warn about it the first time.
+
+[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/gmwestrup/homelab-command-center/releases/tag/v0.1.0

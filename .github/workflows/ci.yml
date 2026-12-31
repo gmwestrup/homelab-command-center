@@ -6,8 +6,9 @@ on:
   pull_request:
 
 jobs:
-  test:
+  smoke-test:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -15,8 +16,32 @@ jobs:
         python-version: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v5
+
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
-      - run: python -m compileall -q command_center tests tools
-      - run: python tests/test_smoke.py
+
+      - name: Byte-compile
+        run: python -m compileall -q command_center tests tools windows
+
+      - name: Run smoke test
+        run: python tests/test_smoke.py
+
+      - name: Check workflow files, versions and changelog
+        run: |
+          pip install pyyaml
+          python tools/check_release.py
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the compose files
+        run: |
+          CC_PASSWORD=ci docker compose -f compose.yaml config -q
+          CC_PASSWORD=ci docker compose -f compose.yaml -f compose.build.yaml config -q
+
+      - name: Build the image and check that it runs
+        run: bash tools/check_image.sh

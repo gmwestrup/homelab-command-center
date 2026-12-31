@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from command_center import identity, register  # noqa: E402
+from command_center import __version__, identity, register  # noqa: E402
 from command_center.app import AppConfig, create_server  # noqa: E402
 from command_center.containers import parse_docker_ps  # noqa: E402
 from command_center.db import ASSETS_SQL, FIELDS, OBSERVATION_MIGRATION, Database  # noqa: E402
@@ -252,6 +252,7 @@ def test_localhost_server_and_api_basics():
         status, body = _request(server, "GET", "/api/assets")
         assert status == 200 and len(json.loads(body)) == 1
         assert _request(server, "GET", "/status")[0] == 200
+        assert b"Version " + __version__.encode() in _request(server, "GET", "/")[1]
         for path in ("/", "/style.css", "/ui.js", "/icon.svg"):
             assert _request(server, "GET", path)[0] == 200, path
         status, _ = _request(server, "POST", "/api/assets", {"name": "Evil"}, {"Origin": "http://evil.example"})

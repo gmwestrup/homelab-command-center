@@ -1,0 +1,176 @@
+name: Release
+
+# Automatic releases (same model as Shelfwright and Shelf Auditor).
+#   Add notes under "## [Unreleased]" in CHANGELOG.md, bump the version
+#   (python tools/bump_version.py X.Y.Z), commit, push to main  ->  this workflow:
+#     1. checks every version location agrees and runs the smoke test,
+#     2. builds and starts HomelabCommandCenter-vX.Y.Z.exe on Windows,
+#     3. checks that the Docker image builds and runs,
+#     4. builds the full, -docker- and -windows- zips, the wheel and the sdist,
+#     5. creates the GitHub Release + tag vX.Y.Z with the matching CHANGELOG notes,
+#     6. starts the Docker image publish for that tag.
+#   Nothing is published unless every step before the release worked.
+#   If release or tag vX.Y.Z already exists, nothing happens - so ordinary pushes are safe.
+#   Run it by hand any time from the Actions tab (Release -> Run workflow).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pyproject.toml"
+      - "command_center/__init__.py"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write     # create the tag + release
+  actions: write      # start the Docker image publish for the new tag
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      exists: ${{ steps.v.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Read and check the version
+        id: v
+        run: |
+          pip install -q pyyaml
+          V=$(python tools/check_release.py --print-version)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release v$V already exists - nothing to do."
+          elif git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Tag v$V exists but has no release. Delete the tag on GitHub and run this workflow again, or bump the version."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Will create release v$V"
+          fi
+
+      - name: Smoke test before releasing
+        if: steps.v.outputs.exists == 'false'
+        run: python tests/test_smoke.py
+
+      - name: Check that the Docker image builds and runs
+        if: steps.v.outputs.exists == 'false'
+        run: bash tools/check_image.sh
+
+  exe:
+    needs: check
+    if: needs.check.outputs.exists == 'false'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Build the exe
+        run: |
+          pip install pyinstaller
+          python windows/build_exe.py
+
+      - name: Start the exe and check that it serves the page
+        shell: pwsh
+        run: |
+          $exe = "dist\HomelabCommandCenter-v${{ needs.check.outputs.version }}.exe"
+          $env:CC_PORT = "18710"
+          $env:CC_NO_BROWSER = "1"
+          $env:CC_DB = "$env:RUNNER_TEMP\hcc\test.db"
+          $p = Start-Process -FilePath $exe -PassThru
+          $ok = $false
+          foreach ($i in 1..60) {
+            Start-Sleep -Seconds 1
+            try {
+              $r = Invoke-WebRequest http://127.0.0.1:18710/ -UseBasicParsing
+              if ($r.Content -match "Version ${{ needs.check.outputs.version }}") { $ok = $true; break }
+            } catch {}
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { throw "the exe did not serve the page" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exe
+          path: dist/*.exe
+          if-no-files-found: error
+
+  release:
+    needs: [check, exe]
+    if: needs.check.outputs.exists == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      V: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Build the wheel and sdist
+        run: |
+          pip install build
+          python -m build
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: exe
+          path: dist
+
+      - name: Build the zips
+        run: bash tools/build_zips.sh "$V"
+
+      - name: Release notes from CHANGELOG
+        run: |
+          python tools/changelog_section.py "$V" > notes.md
+          {
+            echo ""
+            echo "---"
+            echo "**Downloads**"
+            echo "- \`HomelabCommandCenter-v$V.exe\` - Windows, nothing to install"
+            echo "- \`homelab-command-center-windows-v$V.zip\` - Windows with Python 3.10 or later"
+            echo "- \`homelab-command-center-docker-v$V.zip\` - Docker / NAS"
+            echo "- \`homelab-command-center-v$V.zip\` - the whole project"
+            echo ""
+            echo "Each zip opens into a \`homelab-command-center\` folder. The \`.whl\` and \`.tar.gz\` files are for pip."
+            echo ""
+            echo "**Docker image:** \`ghcr.io/${{ github.repository_owner }}/homelab-command-center:$V\`"
+          } >> notes.md
+
+      - name: Create the release
+        run: |
+          gh release create "v$V" dist/*.exe dist/*.zip dist/*.whl dist/*.tar.gz \
+            --title "Homelab Command Center v$V" \
+            --notes-file notes.md \
+            --target "$GITHUB_SHA"
+
+      - name: Publish the versioned Docker image
+        run: |
+          # Tags created with the built-in token do not trigger other workflows,
+          # so start the image build for the new tag explicitly.
+          gh workflow run docker-publish.yml --ref "v$V"

@@ -1,53 +1,65 @@
 #!/usr/bin/env python3
-"""Set a new version in pyproject.toml and command_center/__init__.py, and date the changelog.
+"""Bump the version everywhere and roll the CHANGELOG, in one step.
 
-Usage: python tools/bump_version.py X.Y.Z
-Move your notes from [Unreleased] first. They end up under the new version heading.
+    python tools/bump_version.py 0.2.0
+
+Does this:
+  * sets the version in pyproject.toml, command_center/__init__.py and the README badge
+  * turns the current "## [Unreleased]" notes in CHANGELOG.md into a new
+    "## [0.2.0] - <today>" section (leaving an empty Unreleased above it)
+    and updates the compare/release links at the bottom
+
+Then commit and push to main. The Release workflow
+(.github/workflows/release.yml) builds and publishes the release.
 """
-
-from __future__ import annotations
-
 import datetime
 import pathlib
 import re
 import sys
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+root = pathlib.Path(__file__).resolve().parent.parent
+if len(sys.argv) != 2 or not re.fullmatch(r"\d+\.\d+\.\d+", sys.argv[1]):
+    sys.exit("usage: python tools/bump_version.py X.Y.Z")
+new = sys.argv[1]
 
 
-def main(argv: list[str]) -> int:
-    if len(argv) != 2 or not VERSION_RE.match(argv[1]):
-        print("usage: python tools/bump_version.py X.Y.Z", file=sys.stderr)
-        return 2
-    new = argv[1]
-
-    pyproject = ROOT / "pyproject.toml"
-    text, n = re.subn(r'^version = "[^"]+"', f'version = "{new}"', pyproject.read_text(encoding="utf-8"), count=1, flags=re.M)
+def sub_once(path, pattern, repl):
+    p = root / path
+    s = p.read_text(encoding="utf-8")
+    s2, n = re.subn(pattern, repl, s, count=1, flags=re.M)
     if n != 1:
-        print("error: version line not found in pyproject.toml", file=sys.stderr)
-        return 1
-    pyproject.write_text(text, encoding="utf-8")
-
-    init = ROOT / "command_center" / "__init__.py"
-    text, n = re.subn(r'^__version__ = "[^"]+"', f'__version__ = "{new}"', init.read_text(encoding="utf-8"), count=1, flags=re.M)
-    if n != 1:
-        print("error: __version__ not found in command_center/__init__.py", file=sys.stderr)
-        return 1
-    init.write_text(text, encoding="utf-8")
-
-    changelog = ROOT / "CHANGELOG.md"
-    text = changelog.read_text(encoding="utf-8")
-    if "## [Unreleased]\n" not in text:
-        print("error: '## [Unreleased]' heading not found in CHANGELOG.md", file=sys.stderr)
-        return 1
-    today = datetime.date.today().isoformat()
-    text = text.replace("## [Unreleased]\n", f"## [Unreleased]\n\n## [{new}] - {today}\n", 1)
-    changelog.write_text(text, encoding="utf-8")
-
-    print(f"Bumped to {new}. Review CHANGELOG.md, then commit to main and push.")
-    return 0
+        sys.exit(f"could not find the version line in {path}")
+    p.write_bytes(s2.encode("utf-8"))
+    print("updated", path)
 
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+sub_once("pyproject.toml", r'^version = "[^"]+"', f'version = "{new}"')
+sub_once("command_center/__init__.py", r'^__version__ = "[^"]+"', f'__version__ = "{new}"')
+sub_once("README.md", r"badge/version-[^-]+-", f"badge/version-{new}-")
+
+cl = root / "CHANGELOG.md"
+text = cl.read_text(encoding="utf-8")
+if f"## [{new}]" in text:
+    print(f"CHANGELOG.md already has a [{new}] section - left alone")
+else:
+    m = re.search(r"^## \[Unreleased\][^\n]*\n(.*?)(?=^## \[|^\[[^\]]+\]: )", text, flags=re.S | re.M)
+    if not m or not m.group(1).strip():
+        print("WARNING: '## [Unreleased]' in CHANGELOG.md is empty - add release notes "
+              f"under it, then add a '## [{new}] - date' heading above them (the release "
+              "will fail without notes for this version).")
+    else:
+        today = datetime.date.today().isoformat()
+        text = text.replace("## [Unreleased]", f"## [Unreleased]\n\n## [{new}] - {today}", 1)
+        # links at the bottom
+        prev = re.search(r"^\[Unreleased\]: (\S+)/compare/v([\d.]+)\.\.\.HEAD", text, flags=re.M)
+        if prev:
+            base, old = prev.group(1), prev.group(2)
+            text = re.sub(r"^\[Unreleased\]: .*$",
+                          f"[Unreleased]: {base}/compare/v{new}...HEAD\n"
+                          f"[{new}]: {base}/compare/v{old}...v{new}",
+                          text, count=1, flags=re.M)
+        cl.write_bytes(text.encode("utf-8"))
+        print(f"CHANGELOG.md: Unreleased notes moved to [{new}] - {today}")
+
+print(f"\nNext: review the changes, commit, and push to main (GitHub Desktop) - "
+      f"release v{new} is built automatically.")

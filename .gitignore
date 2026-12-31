@@ -1,4 +1,8 @@
 data/
+build/
+dist/
+*.egg-info/
+.venv/
 __pycache__/
 *.pyc
 *.db
@@ -6,6 +10,5 @@ __pycache__/
 *.db-shm
 *.sqlite3
 *.log
-exports/
-reports/
+*.spec
 .env

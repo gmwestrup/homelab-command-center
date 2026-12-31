@@ -174,7 +174,8 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 }
                 if path in static_files:
                     name, mime = static_files[path]
-                    return self.send_data((STATIC_DIR / name).read_bytes(), mime=f"{mime}; charset=utf-8")
+                    data = (STATIC_DIR / name).read_bytes().replace(b"__VERSION__", __version__.encode())
+                    return self.send_data(data, mime=f"{mime}; charset=utf-8")
                 self.send_data({"error": "Not found"}, 404)
             except KeyError as exc:
                 self.send_data({"error": str(exc.args[0]) if exc.args else "Not found"}, 404)
@@ -246,5 +247,10 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
+class Server(ThreadingHTTPServer):
+    # On Windows, address reuse would let two programs share one port without an error.
+    allow_reuse_address = sys.platform != "win32"
+
+
 def create_server(config: AppConfig, host: str, port: int) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host, port), make_handler(config))
+    return Server((host, port), make_handler(config))

@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Homelab Command Center</title><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="stylesheet" href="/style.css"><script src="/ui.js" defer></script></head><body>
-<aside><div class="brand"><img class="logo-img" src="/icon.svg" alt="" width="44" height="44"><div><strong>Homelab Command Center</strong><small>Version 0.1.0</small></div></div><nav><a class="active" href="#inventory">Asset inventory</a><a href="#discovery">Device observations</a><a href="#lifecycle">Lifecycle overview</a><a href="#exchange">Import / export</a><a href="/status">Status</a></nav><div class="side-bottom"><span class="dot"></span> Local workspace<br><small>Local only</small></div></aside>
+<aside><div class="brand"><img class="logo-img" src="/icon.svg" alt="" width="44" height="44"><div><strong>Homelab Command Center</strong><small>Version __VERSION__</small></div></div><nav><a class="active" href="#inventory">Asset inventory</a><a href="#discovery">Device observations</a><a href="#lifecycle">Lifecycle overview</a><a href="#exchange">Import / export</a><a href="/status">Status</a></nav><div class="side-bottom"><span class="dot"></span> Local workspace<br><small>Local only</small></div></aside>
 <main><header><div><p class="eyebrow">ASSET MANAGEMENT</p><h1>Technology inventory</h1><p class="muted">Know what you own, where it is, and what needs attention.</p></div><button id="add" class="primary">+ Add asset</button></header>
 <div id="demo" class="notice" hidden>Sample assets are included. These are illustrative records, not devices discovered on your network.</div>
 <section class="metrics" id="lifecycle" aria-label="Inventory summary"><article><small>Total assets</small><strong id="total">—</strong><span>Registered equipment</span></article><article><small>Unidentified</small><strong id="unknown">—</strong><span>Needs classification</span></article><article><small>Active assets</small><strong id="active">—</strong><span>In current service</span></article><article><small>Warranty attention</small><strong id="warranty">—</strong><span>Expired or due within 90 days</span></article></section>
@@ -18,7 +18,7 @@
   </div>
   <p id="observation-empty" class="empty" hidden>Import a router or DHCP export to review reported devices.</p>
 </section>
-<footer>Homelab Command Center · Local development preview</footer></main>
+<footer>Homelab Command Center</footer></main>
 <dialog id="editor"><form id="form"><div class="dialog-header"><div><h2 id="form-title">Add asset</h2><p class="muted">Physical asset and network details</p></div><button type="button" id="close" class="icon-btn" aria-label="Close">×</button></div><div id="fields" class="form-grid"></div><p id="error" role="alert"></p><div class="dialog-actions"><button type="button" id="cancel">Cancel</button><button class="primary" type="submit">Save asset</button></div></form></dialog>
 <dialog id="observation-import" aria-labelledby="import-title">
   <form id="observation-import-form">

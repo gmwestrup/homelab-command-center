@@ -77,7 +77,12 @@ def _serve(args: argparse.Namespace) -> int:
         docker_enabled=_env_flag("CC_DOCKER"),
         oui_table=_load_oui(os.environ.get("CC_OUI_FILE")),
     )
-    server = create_server(config, args.host, args.port)
+    try:
+        server = create_server(config, args.host, args.port)
+    except OSError as exc:
+        print(f"error: could not use port {args.port} ({exc.strerror or exc}). "
+              "Another program may be using it. Set CC_PORT to a different number.", file=sys.stderr)
+        return 1
     print(f"Homelab Command Center {__version__} listening on http://{args.host}:{args.port}", flush=True)
     try:
         server.serve_forever()

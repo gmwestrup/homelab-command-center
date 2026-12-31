@@ -1,4 +1,10 @@
 .git
+.github
 .venv
+.env
 data
+build
+dist
+brand
+assets
 **/__pycache__
