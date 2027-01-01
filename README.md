@@ -7,7 +7,7 @@
 
 # Homelab Command Center
 
-![Version](https://img.shields.io/badge/version-0.3.0-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
+![Version](https://img.shields.io/badge/version-0.3.1-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
 
 Know what you own. Know where it is. Know what is running.
 

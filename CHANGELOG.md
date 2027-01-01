@@ -7,6 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-31
+
+### Fixed
+- On Windows, a refused request could end as a dropped connection instead of a clear message. A NAS with the wrong token now always sees why it was refused.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added
@@ -69,7 +74,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 - Login uses HTTP Basic over plain HTTP. Use HTTPS in front of it on untrusted networks.
 - The Windows program is not code-signed, so Windows may warn about it the first time.
 
-[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/gmwestrup/homelab-command-center/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/gmwestrup/homelab-command-center/releases/tag/v0.1.0

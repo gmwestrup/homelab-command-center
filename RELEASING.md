@@ -42,7 +42,7 @@ It also publishes the Docker image
 
 - every version location has the same `X.Y.Z` version
 - `CHANGELOG.md` has a section for that version (no notes, no release)
-- `tests/test_smoke.py` passes
+- `tests/test_smoke.py` passes on Linux and Windows
 - the Docker image builds, asks for the password, and can save
 - the Windows exe starts and serves the page
 

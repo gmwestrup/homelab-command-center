@@ -85,6 +85,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Smoke test on Windows
+        run: python tests/test_smoke.py
+
       - name: Build the exe
         run: |
           pip install pyinstaller

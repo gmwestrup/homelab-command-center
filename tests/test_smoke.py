@@ -581,6 +581,36 @@ def test_link_matching_uses_exact_unique_addresses():
     assert linked == {"1": nas["id"], "2": nas["id"], "3": None, "4": None}
 
 
+def _slow_post(server, path, headers, size):
+    """Send the headers first and the body a moment later, as a busy network does."""
+    import socket
+    import time
+
+    with socket.create_connection(("127.0.0.1", server.server_port), timeout=5) as conn:
+        lines = [f"POST {path} HTTP/1.1", f"Host: 127.0.0.1:{server.server_port}", f"Content-Length: {size}", *headers]
+        conn.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+        time.sleep(0.2)
+        for _ in range(4):
+            conn.sendall(b"x" * (size // 4))
+            time.sleep(0.05)
+        reply = b""
+        while chunk := conn.recv(4096):
+            reply += chunk
+    return int(reply.split()[1])
+
+
+def test_refused_requests_still_get_an_answer():
+    server = _serve(AppConfig(db=fresh_db(), password="test-only-password", agent_token="a-test-token-of-20-ch"))
+    try:
+        assert _slow_post(server, "/api/agent/report", ["Authorization: Bearer wrong"], 4000) == 401
+        assert _slow_post(server, "/api/agent/report", ["Authorization: Bearer a-test-token-of-20-ch"], 200_000) == 400
+        assert _slow_post(server, "/api/assets", [], 4000) == 401
+        assert _slow_post(server, "/api/health", ["Authorization: Basic bad"], 4000) == 401
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def main() -> int:
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_") and callable(value)]
     failures = 0

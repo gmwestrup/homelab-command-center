@@ -73,6 +73,30 @@ def same_text(given: str, expected: str) -> bool:
 def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         server_version = "HomelabCommandCenter"
+        timeout = 30  # seconds to wait for a client that stops sending
+        body_read = False
+
+        def _read_body(self, length: int) -> bytes:
+            self.body_read = True
+            return self.rfile.read(length)
+
+        def send_response(self, code, message=None):
+            """Read whatever the client is still sending before answering.
+
+            Closing a connection with unread data makes Windows (and sometimes Linux) drop
+            it, and the client then sees a network error instead of the reason for a refusal.
+            """
+            headers = getattr(self, "headers", None)
+            length = (headers.get("Content-Length") or "") if headers else ""
+            if not self.body_read and length.isdigit():
+                self.body_read = True
+                left = min(int(length), MAX_BODY)
+                try:
+                    while left > 0 and (chunk := self.rfile.read(min(left, 65_536))):
+                        left -= len(chunk)
+                except OSError:
+                    self.close_connection = True
+            super().send_response(code, message)
 
         def log_message(self, format, *args):  # keep the console quiet; errors still print
             pass
@@ -221,7 +245,7 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= MAX_REPORT:
                     raise ValueError("Invalid request size")
-                report = clean_report(json.loads(self.rfile.read(length).decode("utf-8")))
+                report = clean_report(json.loads(self._read_body(length).decode("utf-8")))
                 config.db.save_host(report, "agent", utcnow())
             except (ValueError, UnicodeError, RecursionError) as exc:
                 return self.send_data({"error": str(exc)[:200]}, 400)
@@ -261,7 +285,7 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 length = int(self.headers.get("Content-Length", "0"))
                 if length < 1 or length > MAX_BODY:
                     raise ValueError("Invalid request size")
-                raw = self.rfile.read(length).decode("utf-8")
+                raw = self._read_body(length).decode("utf-8")
                 content_type = self.headers.get_content_type()
 
                 if not update and path == "/api/import" and content_type == "text/csv":
