@@ -7,7 +7,7 @@
 
 # Homelab Command Center
 
-![Version](https://img.shields.io/badge/version-0.1.0-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
+![Version](https://img.shields.io/badge/version-0.3.0-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
 
 Know what you own. Know where it is. Know what is running.
 
@@ -20,7 +20,9 @@ One local app for your homelab. It keeps an asset register with lifecycle and wa
 - **Asset register.** Add, edit, search and filter technology assets. Track category, status, location, owner, serial, purchase date and warranty end. Asset IDs stay stable across edits.
 - **CSV exchange.** Import and export assets. Rows with malformed dates or unknown categories are reported, not silently dropped. Existing IDs are skipped, never overwritten.
 - **Device review.** Devices come from a router or DHCP CSV, or from an ARP scan of ranges you list. They wait in a review queue. You link each one to an existing asset or create a new asset from it. Scans never create assets by themselves, and an IP address is never used as an identity.
-- **Status.** Checks HTTP(S) URLs and TCP ports you list, and optionally lists Docker containers (read-only, off by default).
+- **Status.** Checks web addresses and ports, with recent results and 24-hour uptime. Add services on the page or in the settings. Lists Docker containers with links to open them (read-only, off by default), and watches one with a click.
+- **NAS health.** Processor, memory, temperatures, disk space and RAID state for this machine and any other NAS or Linux box.
+- **Alerts.** Tells you through ntfy, Discord or a webhook when a service or container goes down, and when it recovers.
 
 ## How it works
 
@@ -59,6 +61,26 @@ By default the page opens only on the Docker machine itself, at `http://127.0.0.
 
 The `collector` service uses host networking so its scans see your real network. To build the image yourself, use `docker compose -f compose.yaml -f compose.build.yaml up -d --build`.
 
+## Help
+
+Choose **Help** in the menu for a guide to every page, the settings, and common problems.
+
+## NAS health
+
+The machine Command Center runs on is shown automatically. To see all of its volumes, uncomment `- /:/host:ro` in the collector. It is read-only, and only the size and free space of each volume are read.
+
+To add another NAS, set `CC_AGENT_TOKEN` (16 or more random characters) on Command Center, then run [compose.agent.yaml](compose.agent.yaml) on the other machine with the same token.
+
+## Alerts
+
+The easiest way is [ntfy](https://ntfy.sh), a free phone app that needs no account:
+
+1. Install the ntfy app and subscribe to a long topic name that nobody could guess.
+2. Set `CC_ALERT_URL` to `https://ntfy.sh/` followed by that name, and restart.
+3. Open **Status** and choose **Send test alert**.
+
+You get one message when a service fails two checks in a row, one when a running container crashes or becomes unhealthy, and one when it recovers. You also hear when a disk passes `CC_DISK_ALERT_PERCENT`, a RAID loses a drive or a NAS stops reporting. A container you stop cleanly (exit code 0) stays quiet. Alerts contain service names and errors, and anyone who knows the topic name can read them.
+
 ## Configuration
 
 | Variable | Purpose | Default |
@@ -74,6 +96,13 @@ The `collector` service uses host networking so its scans see your real network.
 | `CC_DATA_DIR`, `CC_BIND`, `CC_WEB_PORT` | Compose only: data folder, and the address and port the page is published on | `./data`, `127.0.0.1`, `8080` |
 | `PUID`, `PGID` | Docker only: the user that owns the data folder | `1000`, `1000` |
 | `CC_DOCKER` | `1` to enable the container snapshot | `0` |
+| `CC_ALERT_URL` | Where to send alerts: an ntfy topic, a Discord webhook or another webhook | not set |
+| `CC_ALERT_TOKEN` | Optional bearer token for the alert address | not set |
+| `CC_ALERT_FORMAT` | `ntfy`, `discord` or `json`. Only needed when it is not recognized. | automatic |
+| `CC_DISK_ALERT_PERCENT` | How full a disk may get before an alert | `95` |
+| `CC_HOST_NAME` | Name shown for this machine | its host name |
+| `CC_AGENT_TOKEN` | Lets other machines report their health here. At least 16 characters. | not set |
+| `CC_SERVER_URL` | On another machine: the address of Command Center | not set |
 | `CC_WATCH_INTERVAL` | Seconds between `watch` cycles | `300` |
 
 An existing TechInventory database (`data/inventory.sqlite3`) opens unchanged: set `CC_DB` to its path.
@@ -87,7 +116,8 @@ An existing TechInventory database (`data/inventory.sqlite3`) opens unchanged: s
 | `scan` | Queue devices from the neighbor table for review |
 | `check` | Run service checks once |
 | `containers` | Snapshot containers (needs `CC_DOCKER=1`) |
-| `watch` | Run checks, snapshots and scans on an interval. A scan is recorded only when the device list changes. |
+| `agent` | Report the health of this machine to Command Center on another one |
+| `watch` | Run checks, snapshots, scans and alerts on an interval. `serve --collect` does this together with the web page. |
 
 ## Limitations
 
@@ -95,7 +125,6 @@ An existing TechInventory database (`data/inventory.sqlite3`) opens unchanged: s
 - The Windows `arp -a` parser was tested against sample text, not a live Windows machine.
 - No login accounts or roles yet. The password is one shared login.
 - Login is HTTP Basic over plain HTTP. Use HTTPS in front of it on untrusted networks.
-- Confirmed links can be made but not yet undone from the interface.
 
 ## Contributing and security
 

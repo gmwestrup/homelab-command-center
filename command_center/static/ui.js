@@ -4,19 +4,21 @@ const $=id=>document.getElementById(id);
 let assets=[], editing=null;
 const specs=[['name','Friendly name','text'],['category','Category',categories],['manufacturer','Manufacturer','text'],['model','Model','text'],['serial','Serial number','text'],['location','Physical location','text'],['owner','Owner','text'],['status','Lifecycle status',statuses],['ip','IP address','text'],['mac','MAC address','text'],['purchase_date','Purchase date','date'],['warranty_end','Warranty ends','date'],['tags','Tags (comma-separated)','text'],['notes','Notes','textarea']];
 function el(tag,value,cls){const node=document.createElement(tag);if(value!=null)node.textContent=value;if(cls)node.className=cls;return node;}
+function localTime(text){const d=new Date(/[Z+]/.test(text)?text:text.replace(' ','T')+'Z');return isNaN(d)?text:d.toLocaleString([],{dateStyle:'medium',timeStyle:'short'});}
 function options(select,values){for(const value of values){let o=el('option',value);o.value=value;select.append(o);}}
 options($('category'),categories);options($('status'),statuses);
 for(const [key,label,type] of specs){const wrap=el('label',label,key==='notes'?'wide':'');let field=el(Array.isArray(type)?'select':type==='textarea'?'textarea':'input');field.name=key;field.id='field-'+key;if(Array.isArray(type))options(field,type);else if(type!=='textarea')field.type=type;if(key==='name')field.required=true;wrap.append(field);$('fields').append(wrap);}
 async function request(url,options){const response=await fetch(url,options);const data=await response.json();if(!response.ok)throw Error(data.error||'Request failed');return data;}
-async function load(){try{assets=await request('/api/assets');render();}catch(e){$('message').textContent=e.message;}}
+async function load(){try{assets=await request('/api/assets');render();showMatches();}catch(e){$('message').textContent=e.message;}}
 function render(){const query=$('search').value.toLowerCase(),category=$('category').value,status=$('status').value;
  const filtered=assets.filter(a=>(!category||a.category===category)&&(!status||a.status===status)&&Object.values(a).join(' ').toLowerCase().includes(query));
  $('total').textContent=assets.length;$('unknown').textContent=assets.filter(a=>a.category==='Unknown').length;$('active').textContent=assets.filter(a=>a.status==='Active').length;
  const limit=new Date();limit.setDate(limit.getDate()+90);const dateLimit=limit.toISOString().slice(0,10);$('warranty').textContent=assets.filter(a=>a.warranty_end&&a.warranty_end<=dateLimit&&a.status!=='Retired').length;
  $('demo').hidden=!assets.some(a=>a.source==='DEMO');$('count').textContent=`Showing ${filtered.length} of ${assets.length} assets`;$('rows').replaceChildren();$('empty').hidden=filtered.length>0;
  for(const a of filtered){let tr=el('tr'),first=el('td');first.append(el('div',a.name,'asset-name'),el('div',[a.manufacturer,a.model,a.tags].filter(Boolean).join(' · ')||'No additional details','sub'));tr.append(first,el('td',a.category),el('td',a.location||'—'),el('td',a.ip||a.mac||'—'));let state=el('td');state.append(el('span',a.status,'pill '+a.status.toLowerCase()));tr.append(state,el('td',a.source));let end=el('td'),button=el('button','Edit');button.onclick=()=>openEditor(a);end.append(button);tr.append(end);$('rows').append(tr);}}
-function openEditor(asset){editing=asset||null;$('form-title').textContent=asset?'Edit asset':'Add asset';$('error').textContent='';for(const [key,,type] of specs){$('field-'+key).value=asset?.[key]??(Array.isArray(type)?(key==='status'?'Active':'Unknown'):'');}$('editor').showModal();$('field-name').focus();}
+function openEditor(asset){editing=asset||null;$('form-title').textContent=asset?'Edit asset':'Add asset';$('error').textContent='';for(const [key,,type] of specs){$('field-'+key).value=asset?.[key]??(Array.isArray(type)?(key==='status'?'Active':'Unknown'):'');}$('delete').hidden=!asset;$('delete').textContent='Delete';$('editor').showModal();$('field-name').focus();}
 $('add').onclick=()=>openEditor();$('close').onclick=$('cancel').onclick=()=>$('editor').close();
+$('delete').onclick=async()=>{if($('delete').textContent==='Delete'){$('delete').textContent='Click again to delete';return;}try{await request('/api/assets/'+encodeURIComponent(editing.id),{method:'DELETE'});$('editor').close();$('message').textContent='Asset deleted. Any linked devices are back in the review queue.';await Promise.all([load(),loadObservations()]);}catch(e){$('error').textContent=e.message;}};
 for(const id of ['search','category','status'])$(id).addEventListener('input',render);
 $('form').addEventListener('submit',async event=>{event.preventDefault();const data=Object.fromEntries(new FormData(event.target));data.source=editing?.source||'Manual';try{await request(editing?'/api/assets/'+encodeURIComponent(editing.id):'/api/assets',{method:editing?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});$('editor').close();$('message').textContent='Asset saved.';await load();}catch(e){$('error').textContent=e.message;}});
 $('import').addEventListener('change',async()=>{const file=$('import').files[0];if(!file)return;try{const result=await request('/api/import',{method:'POST',headers:{'Content-Type':'text/csv'},body:await file.text()});$('message').textContent=`Imported ${result.added}; skipped ${result.skipped} duplicate IDs.`+(result.errors.length?'\n'+result.errors.join('\n'):'');await load();}catch(e){$('message').textContent=e.message;}finally{$('import').value='';}});
@@ -28,11 +30,31 @@ function postJson(url, data) {
   });
 }
 
+// Waiting devices whose MAC address is written on exactly one asset.
+let waiting = [];
+function showMatches() {
+  const count = waiting.filter(device =>
+    assets.filter(asset => asset.mac.toLowerCase().replaceAll('-', ':').includes(device.mac)).length === 1).length;
+  $('link-matching').hidden = !count;
+  $('link-matching').textContent = `Link ${count} by MAC address`;
+}
+$('link-matching').onclick = async () => {
+  try {
+    const {linked} = await request('/api/discovery/link-matching', {method: 'POST'});
+    $('observation-message').textContent = `Linked ${linked} devices to the asset with the same MAC address.`;
+    await loadObservations();
+  } catch (error) {
+    $('observation-message').textContent = error.message;
+  }
+};
+
 async function loadObservations() {
   try {
     const devices = await request('/api/discovery');
     const pending = devices.filter(device => !device.asset_id).length;
     $('observation-count').textContent = devices.length ? `${pending} awaiting identification · ${devices.length} interfaces` : '';
+    waiting = devices.filter(device => !device.asset_id);
+    showMatches();
     $('observation-table').hidden = !devices.length;
     $('observation-empty').hidden = !!devices.length;
     $('observation-rows').replaceChildren(...devices.map(device => {
@@ -40,7 +62,7 @@ async function loadObservations() {
       const identity = el('td');
       identity.append(el('div', device.hostname || device.mac, 'asset-name'));
       if (device.hostname) identity.append(el('div', device.mac, 'sub'));
-      const imported = el('td', device.imported_at);
+      const imported = el('td', localTime(device.imported_at));
       imported.append(el('div', device.source, 'sub'));
       const actions = el('td');
       const review = el('button', device.asset_id ? 'View' : 'Review');
@@ -106,7 +128,7 @@ function updateReviewAction() {
 }
 $('review-action').onchange = updateReviewAction;
 
-async function openReview(device) {
+async function openReview(device, isOpen = false) {
   reviewedDevice = device;
   const requestId = ++historyRequest;
   const form = $('observation-review-form');
@@ -116,6 +138,7 @@ async function openReview(device) {
   $('review-linked').textContent = device.asset_name ? `Linked to ${device.asset_name}` : '';
   $('review-assignment').hidden = !!device.asset_id;
   $('review-confirm').hidden = !!device.asset_id;
+  $('review-unlink').hidden = !device.asset_id;
   $('review-close').textContent = device.asset_id ? 'Close' : 'Cancel';
   $('observation-review-error').textContent = '';
   const select = $('review-asset');
@@ -130,17 +153,31 @@ async function openReview(device) {
   updateReviewAction();
   $('observation-history').replaceChildren();
   $('history-status').textContent = 'Loading history…';
-  reviewDialog.showModal();
+  if (!isOpen) reviewDialog.showModal();
   try {
     const history = await request(`/api/discovery/${device.id}/history`);
     if (requestId !== historyRequest) return;
     $('history-status').textContent = '';
-    $('observation-history').replaceChildren(...history.map(item => el('li',
-      [item.imported_at, item.source, item.ip, item.hostname].filter(Boolean).join(' · '))));
+    $('observation-history').replaceChildren(...history.links.map(item => el('li',
+      `${localTime(item.at)} · ${item.action === 'linked' ? 'Linked to' : 'Unlinked from'} ${item.asset_name}`)),
+      ...history.observations.map(item => el('li',
+      [localTime(item.imported_at), item.source, item.ip, item.hostname].filter(Boolean).join(' · '))));
   } catch (error) {
     if (requestId === historyRequest) $('history-status').textContent = error.message;
   }
 }
+
+$('review-unlink').onclick = async () => {
+  const device = reviewedDevice;
+  try {
+    await request(`/api/discovery/${device.id}/unlink`, {method: 'POST'});
+    await loadObservations();
+    // Show the same device again so it can be linked to another asset right away.
+    await openReview({...device, asset_id: null, asset_name: null}, true);
+  } catch (error) {
+    $('observation-review-error').textContent = error.message;
+  }
+};
 
 $('observation-review-form').onsubmit = async event => {
   event.preventDefault();

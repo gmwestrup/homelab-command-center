@@ -3,7 +3,8 @@
 ## What this tool changes
 - It writes only to its own SQLite database (`CC_DB`). That covers assets, observation imports, confirmed links, service check history and container snapshots.
 - It reads the neighbor table of the machine it runs on, a CSV you upload, and optionally `docker ps`.
-- It connects only to the service addresses you list in `CC_SERVICES`.
+- It connects only to the service addresses you list in `CC_SERVICES` or add on the Status page, and to `CC_ALERT_URL` when you set it. Anyone who can sign in can add an address to check.
+- Service checks accept self-signed certificates. They send no passwords, and only look at whether the service answers.
 - It never changes a device, a network setting or a container.
 
 ## Risks and how to reduce them
@@ -11,6 +12,9 @@
 - **Login is not encryption.** HTTP Basic over plain HTTP sends the password readable on the network. Put an HTTPS reverse proxy in front of it, or keep it on a network you trust.
 - **Cross-site writes.** Writes must come from the same origin when an Origin header is sent.
 - **Docker socket.** Mounting `/var/run/docker.sock` gives the container control over the Docker daemon, which is effectively root on the host. A read-only mount does not change that, because the Docker API accepts write requests. Enable it only if you accept that. For less exposure, use a Docker socket proxy that allows only the read calls this tool needs.
+- **Mounting `/` at `/host`.** This is optional and read-only. Command Center uses it only to find volumes and ask for their size. It runs as an ordinary user, but any file that every user may read could be read through it. To avoid that, mount one folder from each volume instead, for example `/volume1/some-folder:/host/volume1:ro`.
+- **Agent token.** `CC_AGENT_TOKEN` allows only sending health reports. It cannot read or change anything else. It travels unencrypted over plain HTTP, like the password, so do not use the same text for both.
+- **Alerts.** Alerts contain service and container names. On a public service such as ntfy.sh, anyone who knows the topic name can read them, so choose a long random one or run your own.
 - **Data.** The database holds asset details, serial numbers and device addresses. Keep `data/` out of Git, and out of backups you share.
 - **Scope.** Scan only ranges you own or administer.
 

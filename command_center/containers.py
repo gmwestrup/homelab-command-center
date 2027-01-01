@@ -9,6 +9,7 @@ See SECURITY.md before enabling it.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 
 COMMAND = ["docker", "ps", "-a", "--no-trunc", "--format", "{{json .}}"]
@@ -50,3 +51,33 @@ def read_docker_ps() -> str:
     except (OSError, subprocess.SubprocessError) as exc:
         raise ContainerError(f"docker ps failed: {exc}") from exc
     return result.stdout
+
+
+PUBLISHED_RE = re.compile(r"(\[[0-9a-fA-F:]*\]|[0-9.]+):(\d+)(?:-(\d+))?->[\d-]+/tcp")
+DATABASE_IMAGES = ("postgres", "mariadb", "mysql", "redis", "valkey", "mongo", "influxdb", "pgvecto")
+
+
+def published_ports(ports: str) -> list[dict[str, object]]:
+    """TCP ports reachable on the host, from the Ports column of `docker ps`."""
+    found: dict[int, str] = {}
+    for address, first, last in PUBLISHED_RE.findall(ports):
+        host = "" if address in ("0.0.0.0", "[::]") else address
+        for port in range(int(first), min(int(last or first), int(first) + 9) + 1):
+            if port not in found or not host:
+                found[port] = host
+    return [{"port": port, "host": host} for port, host in sorted(found.items())]
+
+
+def describe(row: dict[str, str]) -> dict[str, object]:
+    """Add the fields the status page needs to a stored container row."""
+    image = row["image"]
+    if image.startswith("sha256:") or re.fullmatch(r"[0-9a-f]{12,64}", image):
+        short = f"untagged ({image.replace('sha256:', '')[:12]})"
+    else:
+        short = image.split("@", 1)[0]
+    health = "unhealthy" if "(unhealthy)" in row["status"] else ""
+    return {
+        "name": row["name"], "image": image, "image_short": short, "state": row["state"],
+        "status": row["status"], "health": health, "published": published_ports(row["ports"]),
+        "is_database": any(word in image.lower() for word in DATABASE_IMAGES),
+    }

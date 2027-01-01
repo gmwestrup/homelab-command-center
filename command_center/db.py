@@ -7,6 +7,7 @@ tables are added beside them and do not change that schema.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -15,7 +16,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 SCHEMA_VERSION = 1
-SERVICE_HISTORY_LIMIT = 500  # check rows kept per service
+SERVICE_HISTORY_LIMIT = 2500  # check rows kept per service
 
 FIELDS = (
     "id", "name", "category", "manufacturer", "model", "serial", "location", "owner",
@@ -63,6 +64,33 @@ ADDITIONAL_SQL = (
         status TEXT NOT NULL,
         ports TEXT NOT NULL,
         observed_at TEXT NOT NULL
+    )""",
+    # source is 'settings' (from CC_SERVICES) or 'page' (added in the browser)
+    """CREATE TABLE IF NOT EXISTS services (
+        name TEXT PRIMARY KEY,
+        target TEXT NOT NULL,
+        source TEXT NOT NULL CHECK (source IN ('settings', 'page'))
+    )""",
+    "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    # One row per open problem. sent = 0 means the alert still has to be delivered.
+    """CREATE TABLE IF NOT EXISTS alert_state (
+        key TEXT PRIMARY KEY,
+        message TEXT NOT NULL,
+        sent INTEGER NOT NULL DEFAULT 0
+    )""",
+    # The latest health report of each machine. source is 'local' or 'agent'.
+    """CREATE TABLE IF NOT EXISTS hosts (
+        name TEXT PRIMARY KEY,
+        source TEXT NOT NULL CHECK (source IN ('local', 'agent')),
+        seen_at TEXT NOT NULL,
+        report TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS link_history (
+        id INTEGER PRIMARY KEY,
+        interface_id INTEGER NOT NULL,
+        action TEXT NOT NULL CHECK (action IN ('linked', 'unlinked')),
+        asset_name TEXT NOT NULL,
+        at TEXT NOT NULL
     )""",
 )
 
@@ -120,14 +148,132 @@ class Database:
                 (name, name, SERVICE_HISTORY_LIMIT),
             )
 
-    def latest_service_checks(self) -> list[dict[str, Any]]:
-        with self.connect() as db:
-            rows = db.execute(
-                "SELECT s.name, s.status, s.detail, s.checked_at FROM service_checks s "
-                "JOIN (SELECT name, MAX(id) AS max_id FROM service_checks GROUP BY name) m "
-                "ON s.id = m.max_id ORDER BY s.name"
+    def sync_settings_services(self, targets: dict[str, str]) -> None:
+        """Make the 'settings' services match CC_SERVICES. Services added in the page are kept."""
+        with self._write_lock, self.connect() as db:
+            db.execute("DELETE FROM services WHERE source = 'settings'")
+            db.executemany(
+                "INSERT INTO services (name, target, source) VALUES (?, ?, 'settings') "
+                "ON CONFLICT(name) DO UPDATE SET target = excluded.target, source = 'settings'",
+                list(targets.items()),
             )
-            return [dict(row) for row in rows]
+
+    def list_services(self) -> list[dict[str, Any]]:
+        with self.connect() as db:
+            return [dict(r) for r in db.execute("SELECT * FROM services ORDER BY name COLLATE NOCASE")]
+
+    def add_service(self, name: str, target: str) -> None:
+        with self._write_lock, self.connect() as db:
+            if db.execute("SELECT 1 FROM services WHERE name = ? COLLATE NOCASE", (name,)).fetchone():
+                raise ValueError(f"There is already a service called {name}")
+            # A new service must not inherit the history of an old one with the same name.
+            db.execute("DELETE FROM service_checks WHERE name = ?", (name,))
+            db.execute("INSERT INTO services (name, target, source) VALUES (?, ?, 'page')", (name, target))
+
+    def remove_service(self, name: str) -> None:
+        with self._write_lock, self.connect() as db:
+            row = db.execute("SELECT source FROM services WHERE name = ?", (name,)).fetchone()
+            if row is None:
+                raise KeyError("Service not found")
+            if row["source"] == "settings":
+                raise ValueError("This service comes from CC_SERVICES. Remove it there.")
+            db.execute("DELETE FROM services WHERE name = ?", (name,))
+            db.execute("DELETE FROM service_checks WHERE name = ?", (name,))
+            db.execute("DELETE FROM alert_state WHERE key = ?", (f"service:{name}",))
+
+    def service_history(self, name: str, limit: int) -> list[dict[str, Any]]:
+        """Newest first."""
+        with self.connect() as db:
+            return [dict(r) for r in db.execute(
+                "SELECT status, detail, checked_at FROM service_checks WHERE name = ? ORDER BY id DESC LIMIT ?",
+                (name, limit))]
+
+    def service_overview(self, since: str, recent: int = 30) -> list[dict[str, Any]]:
+        """Each service with its latest check, recent results (oldest first) and uptime since a time."""
+        services = self.list_services()
+        with self.connect() as db:
+            for service in services:
+                rows = db.execute(
+                    "SELECT status, detail, checked_at FROM service_checks WHERE name = ? ORDER BY id DESC LIMIT ?",
+                    (service["name"], recent)).fetchall()
+                total, up = db.execute(
+                    "SELECT COUNT(*), COALESCE(SUM(status = 'up'), 0) FROM service_checks "
+                    "WHERE name = ? AND checked_at >= ?", (service["name"], since)).fetchone()
+                service["status"] = rows[0]["status"] if rows else "waiting"
+                service["detail"] = rows[0]["detail"] if rows else ""
+                service["checked_at"] = rows[0]["checked_at"] if rows else ""
+                service["recent"] = [r["status"] for r in reversed(rows)]
+                service["uptime"] = round(100 * up / total, 1) if total else None
+        return services
+
+    # Notes shared by the web page and the collector ---------------------------
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._write_lock, self.connect() as db:
+            db.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
+                       "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+
+    def all_meta(self) -> dict[str, str]:
+        with self.connect() as db:
+            return {r["key"]: r["value"] for r in db.execute("SELECT key, value FROM meta")}
+
+    def take_meta(self, key: str) -> str | None:
+        """Read a request and clear it."""
+        with self.connect() as db:
+            if db.execute("SELECT 1 FROM meta WHERE key = ?", (key,)).fetchone() is None:
+                return None
+        with self._write_lock, self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+            db.execute("DELETE FROM meta WHERE key = ?", (key,))
+            return row["value"] if row else None
+
+    # Machine health -----------------------------------------------------------
+
+    def save_host(self, report: dict[str, Any], source: str, seen_at: str) -> None:
+        name = report["name"]
+        with self._write_lock, self.connect() as db:
+            if source == "local":
+                # This machine has one name. Forget the old one if it was renamed.
+                db.execute("DELETE FROM hosts WHERE source = 'local' AND name != ?", (name,))
+            elif db.execute("SELECT 1 FROM hosts WHERE name = ? AND source = 'local'", (name,)).fetchone():
+                raise ValueError("That is the name of the machine Command Center runs on. Set CC_HOST_NAME.")
+            elif (db.execute("SELECT COUNT(*) FROM hosts").fetchone()[0] >= 50
+                  and not db.execute("SELECT 1 FROM hosts WHERE name = ?", (name,)).fetchone()):
+                raise ValueError("Too many machines")
+            db.execute("INSERT INTO hosts (name, source, seen_at, report) VALUES (?, ?, ?, ?) "
+                       "ON CONFLICT(name) DO UPDATE SET source = excluded.source, "
+                       "seen_at = excluded.seen_at, report = excluded.report",
+                       (name, source, seen_at, json.dumps(report)))
+
+    def list_hosts(self) -> list[dict[str, Any]]:
+        with self.connect() as db:
+            rows = db.execute("SELECT * FROM hosts ORDER BY source = 'agent', name COLLATE NOCASE").fetchall()
+        return [json.loads(r["report"]) | {"source": r["source"], "seen_at": r["seen_at"]} for r in rows]
+
+    def forget_host(self, name: str) -> None:
+        with self._write_lock, self.connect() as db:
+            if not db.execute("DELETE FROM hosts WHERE name = ?", (name,)).rowcount:
+                raise KeyError("Machine not found")
+
+    # Alerts -----------------------------------------------------------------
+
+    def open_alerts(self) -> dict[str, dict[str, Any]]:
+        with self.connect() as db:
+            return {r["key"]: dict(r) for r in db.execute("SELECT * FROM alert_state")}
+
+    def open_alert(self, key: str, message: str) -> None:
+        with self._write_lock, self.connect() as db:
+            db.execute("INSERT INTO alert_state (key, message) VALUES (?, ?) ON CONFLICT(key) DO NOTHING",
+                       (key, message))
+
+    def mark_alert_sent(self, key: str) -> None:
+        with self._write_lock, self.connect() as db:
+            db.execute("UPDATE alert_state SET sent = 1 WHERE key = ?", (key,))
+
+    def close_alert(self, key: str) -> None:
+        with self._write_lock, self.connect() as db:
+            db.execute("DELETE FROM alert_state WHERE key = ?", (key,))
 
     # Containers -------------------------------------------------------------
 
@@ -146,4 +292,4 @@ class Database:
 
     def list_containers(self) -> list[dict[str, Any]]:
         with self.connect() as db:
-            return [dict(row) for row in db.execute("SELECT * FROM containers ORDER BY name")]
+            return [dict(row) for row in db.execute("SELECT * FROM containers ORDER BY name COLLATE NOCASE")]

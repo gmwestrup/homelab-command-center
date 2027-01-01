@@ -1,0 +1,21 @@
+# Reports the health of ANOTHER NAS or Linux machine to Command Center.
+# Run this on that machine, not on the one Command Center runs on.
+#   CC_SERVER_URL   address of Command Center, for example http://192.168.x.10:8080
+#   CC_AGENT_TOKEN  the same long random text as on Command Center
+#   CC_HOST_NAME    the name to show, for example "Backup NAS"
+services:
+  agent:
+    image: ghcr.io/gmwestrup/homelab-command-center:latest
+    container_name: command-center-agent
+    network_mode: host
+    command: ["python", "-m", "command_center", "agent"]
+    environment:
+      CC_SERVER_URL: "${CC_SERVER_URL:?Set CC_SERVER_URL}"
+      CC_AGENT_TOKEN: "${CC_AGENT_TOKEN:?Set CC_AGENT_TOKEN}"
+      CC_HOST_NAME: "${CC_HOST_NAME:?Set CC_HOST_NAME}"
+      CC_WATCH_INTERVAL: "${CC_WATCH_INTERVAL:-300}"
+    volumes:
+      - /:/host:ro   # read-only, to see the size and free space of each volume
+    healthcheck:
+      disable: true
+    restart: unless-stopped

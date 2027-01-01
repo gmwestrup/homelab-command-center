@@ -7,6 +7,42 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
+### Added
+- NAS health on the Status page: processor, memory, temperatures, uptime, disk space for each volume, and RAID state.
+- Other NAS boxes and Linux machines can report their health with `compose.agent.yaml` and `CC_AGENT_TOKEN`.
+- Alerts when a disk is almost full, a RAID loses a drive, or a NAS stops reporting.
+- **Link by MAC address** links all waiting devices whose MAC address is written on an asset.
+
+### Fixed
+- A password with accented letters did not work.
+
+## [0.2.0] - 2026-12-31
+
+### Added
+- New Status page: summary at the top, colored states, recent results and 24-hour uptime for each service.
+- Add and remove services on the Status page. Services from `CC_SERVICES` still work and are marked "From settings".
+- **Watch** button for each container with a published port, and one button to watch them all.
+- Links that open a container's web page, a search box, and stopped containers in their own list.
+- **Check now** button.
+- Help page, linked from the menu on every page. It is part of the app and works without internet.
+- Alerts through ntfy, Discord or a webhook when a service fails twice in a row, a running container crashes, or a container becomes unhealthy, and again when it recovers. Set `CC_ALERT_URL`.
+- Unlink a device from an asset and link it to another. The history shows each change.
+- Delete an asset. Its devices go back to the review queue.
+- The Windows program now runs the service checks itself while it is open.
+
+### Changed
+- Times are shown in your own time zone instead of UTC.
+- Long image names and port lists no longer push the table off the screen.
+- Services are checked at the same time instead of one after another.
+- Self-signed certificates no longer make a service look down.
+
+### Fixed
+- The menu was missing on phones.
+- A service that answers with something other than HTTP could stop the collector.
+- Services removed from `CC_SERVICES` stayed on the Status page.
+
 ## [0.1.0] - 2026-12-31
 
 ### Added
@@ -33,5 +69,7 @@ and this project uses [Semantic Versioning](https://semver.org/).
 - Login uses HTTP Basic over plain HTTP. Use HTTPS in front of it on untrusted networks.
 - The Windows program is not code-signed, so Windows may warn about it the first time.
 
-[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/gmwestrup/homelab-command-center/releases/tag/v0.1.0

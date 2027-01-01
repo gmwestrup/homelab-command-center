@@ -57,7 +57,7 @@ def main() -> int:
         threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
     print(f"Your data: {os.environ['CC_DB']}")
     print("Close this window to stop the program.")
-    code = cli_main(["serve"])
+    code = cli_main(["serve", "--collect"])
     if code and not quiet:
         input("Press Enter to close.")
     return code

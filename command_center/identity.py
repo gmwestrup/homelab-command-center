@@ -16,7 +16,7 @@ import re
 import sqlite3
 from typing import Any
 
-from .db import Database
+from .db import Database, utcnow
 from .oui import vendor_for_mac
 from .register import insert_asset, normalize
 
@@ -177,4 +177,73 @@ def identify(db: Database, interface_id: int, data: dict[str, Any]) -> dict[str,
         elif not conn.execute("SELECT 1 FROM assets WHERE id = ?", (existing,)).fetchone():
             raise KeyError("Asset not found")
         conn.execute("UPDATE observed_interfaces SET asset_id = ? WHERE id = ?", (existing, interface_id))
+        record_link(conn, interface_id, "linked", existing)
     return {"asset_id": existing}
+
+
+def record_link(conn, interface_id: int, action: str, asset_id: str) -> None:
+    conn.execute(
+        "INSERT INTO link_history (interface_id, action, asset_name, at) "
+        "SELECT ?, ?, name, ? FROM assets WHERE id = ?",
+        (interface_id, action, utcnow(), asset_id),
+    )
+
+
+MAC_IN_TEXT = re.compile(r"(?<![0-9a-f])[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}(?![0-9a-f])")
+
+
+def link_matching(db: Database) -> dict[str, int]:
+    """Link waiting devices whose MAC address is written on exactly one asset.
+
+    A person starts this, and a person wrote the address on the asset. An address that
+    appears on two assets is left for review, and existing links are never changed.
+    """
+    linked = 0
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        owners: dict[str, set[str]] = {}
+        for row in conn.execute("SELECT id, mac FROM assets WHERE mac != ''"):
+            for mac in MAC_IN_TEXT.findall(row["mac"].lower()):
+                owners.setdefault(mac.replace("-", ":"), set()).add(row["id"])
+        for row in conn.execute("SELECT id, mac FROM observed_interfaces WHERE asset_id IS NULL").fetchall():
+            match = owners.get(row["mac"], set())
+            if len(match) == 1:
+                asset_id = next(iter(match))
+                conn.execute("UPDATE observed_interfaces SET asset_id = ? WHERE id = ?", (asset_id, row["id"]))
+                record_link(conn, row["id"], "linked", asset_id)
+                linked += 1
+    return {"linked": linked}
+
+
+def unlink(db: Database, interface_id: int) -> dict[str, bool]:
+    """Undo a link. The device goes back to the review queue and the asset is kept."""
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT asset_id FROM observed_interfaces WHERE id = ?", (interface_id,)).fetchone()
+        if row is None:
+            raise KeyError("Observed interface not found")
+        if row["asset_id"] is None:
+            raise ValueError("This device is not linked to an asset")
+        record_link(conn, interface_id, "unlinked", row["asset_id"])
+        conn.execute("UPDATE observed_interfaces SET asset_id = NULL WHERE id = ?", (interface_id,))
+    return {"unlinked": True}
+
+
+def link_history(db: Database, interface_id: int) -> list[dict[str, Any]]:
+    with db.connect() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT action, asset_name, at FROM link_history WHERE interface_id = ? ORDER BY id DESC",
+            (interface_id,))]
+
+
+def delete_asset(db: Database, asset_id: str) -> dict[str, bool]:
+    """Delete an asset. Its devices go back to the review queue."""
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        linked = conn.execute("SELECT id FROM observed_interfaces WHERE asset_id = ?", (asset_id,)).fetchall()
+        for row in linked:
+            record_link(conn, row["id"], "unlinked", asset_id)
+        conn.execute("UPDATE observed_interfaces SET asset_id = NULL WHERE asset_id = ?", (asset_id,))
+        if not conn.execute("DELETE FROM assets WHERE id = ?", (asset_id,)).rowcount:
+            raise KeyError("Asset not found")
+    return {"deleted": True}

@@ -42,6 +42,7 @@ jobs:
         run: |
           CC_PASSWORD=ci docker compose -f compose.yaml config -q
           CC_PASSWORD=ci docker compose -f compose.yaml -f compose.build.yaml config -q
+          CC_SERVER_URL=http://x CC_AGENT_TOKEN=ci CC_HOST_NAME=ci docker compose -f compose.agent.yaml config -q
 
       - name: Build the image and check that it runs
         run: bash tools/check_image.sh

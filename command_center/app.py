@@ -11,24 +11,27 @@ from __future__ import annotations
 import base64
 import binascii
 import hmac
-import html
 import json
 import re
 import sys
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from . import __version__, identity, register
-from .containers import ContainerError, parse_docker_ps, read_docker_ps
+from .alerts import is_late
+from .collector import collector_is_running, run_checks
+from .containers import ContainerError, describe, parse_docker_ps, read_docker_ps
 from .db import Database, utcnow
-from .services import ServiceSpec, check_service
+from .health import clean_report
+from .services import make_spec
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_BODY = 2_000_000
-NO_BODY_ROUTES = ("/api/services/run", "/api/containers/refresh")
+MAX_REPORT = 64_000
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]", "::1")
 
 
@@ -37,43 +40,34 @@ class AppConfig:
     db: Database
     password: str | None = None
     username: str = "admin"
-    services: list[ServiceSpec] = field(default_factory=list)
     docker_enabled: bool = False
+    agent_token: str = ""
     oui_table: dict[str, str] = field(default_factory=dict)
 
 
-def _status_page(config: AppConfig) -> str:
-    services = config.db.latest_service_checks()
+def status_data(config: AppConfig) -> dict[str, Any]:
+    meta = config.db.all_meta()
+    day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
     containers = config.db.list_containers()
+    return {
+        "version": __version__,
+        "services": config.db.service_overview(day_ago),
+        "containers": [describe(row) for row in containers],
+        "containers_at": containers[0]["observed_at"] if containers else "",
+        "containers_on": meta.get("collector_docker") == "1" or config.docker_enabled,
+        "containers_error": meta.get("containers_error", ""),
+        "collector_running": collector_is_running(meta),
+        "collector_at": meta.get("collector_at", ""),
+        "hosts": [host | {"late": is_late(host)} for host in config.db.list_hosts()],
+        "disk_limit": float(meta.get("disk_limit", 95)),
+        "alerts_on": meta.get("alerts_on") == "1",
+        "alert_test_result": meta.get("alert_test_result", ""),
+    }
 
-    def rows(items, render, empty):
-        return "".join(render(item) for item in items) or f"<tr><td colspan='5'>{html.escape(empty)}</td></tr>"
 
-    service_rows = rows(
-        services,
-        lambda s: f"<tr><td>{html.escape(s['name'])}</td><td>{html.escape(s['status'])}</td>"
-                  f"<td>{html.escape(s['detail'])}</td><td>{html.escape(s['checked_at'])}</td></tr>",
-        "No service checks yet. Set CC_SERVICES and run the check command.",
-    )
-    container_rows = rows(
-        containers,
-        lambda c: f"<tr><td>{html.escape(c['name'])}</td><td>{html.escape(c['image'])}</td>"
-                  f"<td>{html.escape(c['state'])}</td><td>{html.escape(c['status'])}</td>"
-                  f"<td>{html.escape(c['ports'])}</td></tr>",
-        "Container inventory is off. Set CC_DOCKER=1 to enable it." if not config.docker_enabled
-        else "No containers recorded yet.",
-    )
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Status - Homelab Command Center</title><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="stylesheet" href="/style.css"></head>
-<body class="plain"><main>
-<h1>Status</h1>
-<p><a href="/">Back to the register</a></p>
-<h2>Services</h2>
-<table><thead><tr><th>Name</th><th>Status</th><th>Detail</th><th>Checked</th></tr></thead><tbody>{service_rows}</tbody></table>
-<h2>Containers</h2>
-<table><thead><tr><th>Name</th><th>Image</th><th>State</th><th>Status</th><th>Ports</th></tr></thead><tbody>{container_rows}</tbody></table>
-</main></body></html>"""
+def same_text(given: str, expected: str) -> bool:
+    """Compare secrets without revealing how much matched."""
+    return hmac.compare_digest(given.encode(), expected.encode())
 
 
 def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
@@ -119,8 +113,7 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 user, _, password = base64.b64decode(header[6:]).decode("utf-8").partition(":")
             except (binascii.Error, UnicodeDecodeError):
                 return False
-            return (hmac.compare_digest(user, config.username)
-                    and hmac.compare_digest(password, config.password))
+            return same_text(user, config.username) and same_text(password, config.password)
 
         def _gate(self, method: str) -> bool:
             """Return True when the request may continue. Otherwise it has already been answered."""
@@ -156,19 +149,25 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                     return self.send_data(identity.observed_devices(config.db, config.oui_table))
                 history = re.fullmatch(r"/api/discovery/([0-9]{1,18})/history", path)
                 if history:
-                    return self.send_data(identity.observation_history(config.db, int(history[1])))
+                    return self.send_data({
+                        "observations": identity.observation_history(config.db, int(history[1])),
+                        "links": identity.link_history(config.db, int(history[1])),
+                    })
                 if path == "/api/export":
                     return self.send_data(register.export_csv(config.db).encode(),
                                           mime="text/csv; charset=utf-8", attachment="assets.csv")
                 if path == "/api/services":
-                    return self.send_data(config.db.latest_service_checks())
+                    return self.send_data(config.db.list_services())
                 if path == "/api/containers":
                     return self.send_data(config.db.list_containers())
-                if path == "/status":
-                    return self.send_data(_status_page(config), mime="text/html; charset=utf-8")
+                if path == "/api/status":
+                    return self.send_data(status_data(config))
                 static_files = {
                     "/": ("index.html", "text/html"),
                     "/style.css": ("style.css", "text/css"),
+                    "/help": ("help.html", "text/html"),
+                    "/status": ("status.html", "text/html"),
+                    "/status.js": ("status.js", "text/javascript"),
                     "/ui.js": ("ui.js", "text/javascript"),
                     "/icon.svg": ("icon.svg", "image/svg+xml"),
                 }
@@ -189,18 +188,70 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
         def do_PUT(self):
             self._mutate(update=True)
 
+        def do_DELETE(self):
+            if not self._gate("DELETE"):
+                return
+            path = urlsplit(self.path).path
+            try:
+                if path.startswith("/api/assets/"):
+                    return self.send_data(identity.delete_asset(config.db, unquote(path.rsplit("/", 1)[-1])))
+                if path.startswith("/api/hosts/"):
+                    config.db.forget_host(unquote(path[len("/api/hosts/"):]))
+                    return self.send_data({"removed": True})
+                if path.startswith("/api/services/"):
+                    config.db.remove_service(unquote(path[len("/api/services/"):]))
+                    return self.send_data({"removed": True})
+                self.send_data({"error": "Not found"}, 404)
+            except KeyError as exc:
+                self.send_data({"error": str(exc.args[0]) if exc.args else "Not found"}, 404)
+            except ValueError as exc:
+                self.send_data({"error": str(exc)}, 409)
+            except Exception:
+                print("error handling DELETE", path, file=sys.stderr)
+                self.send_data({"error": "Internal error"}, 500)
+
+        def _agent_report(self) -> None:
+            """A health report from another machine. The agent token allows this and nothing else."""
+            if not config.agent_token:
+                return self.send_data({"error": "CC_AGENT_TOKEN is not set"}, 403)
+            header = self.headers.get("Authorization") or ""
+            if not same_text(header, f"Bearer {config.agent_token}"):
+                return self.send_data({"error": "Wrong token"}, 401)
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= MAX_REPORT:
+                    raise ValueError("Invalid request size")
+                report = clean_report(json.loads(self.rfile.read(length).decode("utf-8")))
+                config.db.save_host(report, "agent", utcnow())
+            except (ValueError, UnicodeError, RecursionError) as exc:
+                return self.send_data({"error": str(exc)[:200]}, 400)
+            self.send_data({"saved": True})
+
         def _mutate(self, update: bool) -> None:
+            if not update and urlsplit(self.path).path == "/api/agent/report":
+                return self._agent_report()
             if not self._gate("PUT" if update else "POST"):
                 return
             path = urlsplit(self.path).path
             try:
                 if not update and path == "/api/services/run":
-                    results = []
-                    for spec in config.services:
-                        row = check_service(spec, utcnow())
-                        config.db.record_service_check(row["name"], row["status"], row["detail"], row["checked_at"])
-                        results.append(row)
-                    return self.send_data(results)
+                    # The collector sees the network the way the services do, so it does the
+                    # checking whenever it is running. In Docker the page itself cannot.
+                    if collector_is_running(config.db.all_meta()):
+                        config.db.set_meta("request_check", "1")
+                        return self.send_data({"queued": True}, 202)
+                    return self.send_data({"queued": False, "checked": len(run_checks(config.db))})
+                if not update and path == "/api/alerts/test":
+                    if not collector_is_running(config.db.all_meta()):
+                        raise ValueError("The collector is not running, so no alerts can be sent")
+                    config.db.set_meta("alert_test_result", "")
+                    config.db.set_meta("request_alert_test", "1")
+                    return self.send_data({"queued": True}, 202)
+                if not update and path == "/api/discovery/link-matching":
+                    return self.send_data(identity.link_matching(config.db))
+                unlink = re.fullmatch(r"/api/discovery/([0-9]{1,18})/unlink", path)
+                if not update and unlink:
+                    return self.send_data(identity.unlink(config.db, int(unlink[1])))
                 if not update and path == "/api/containers/refresh":
                     if not config.docker_enabled:
                         return self.send_data({"error": "Container inventory is off; set CC_DOCKER=1"}, 403)
@@ -220,6 +271,10 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 record = json.loads(raw)
                 if not isinstance(record, dict):
                     raise ValueError("JSON object required")
+                if not update and path == "/api/services":
+                    spec = make_spec(str(record.get("name") or ""), str(record.get("target") or ""))
+                    config.db.add_service(spec.name, spec.target)
+                    return self.send_data({"name": spec.name, "target": spec.target}, 201)
                 if not update and path == "/api/assets":
                     return self.send_data(register.put(config.db, record), 201)
                 if update and path.startswith("/api/assets/"):

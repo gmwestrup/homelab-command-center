@@ -13,6 +13,9 @@ fail() { echo "FAILED: $1"; docker logs hcc-check; exit 1; }
 curl -fs "$URL/api/health" >/dev/null || fail "health"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/assets")" = 401 ] || fail "page is open without the password"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -u admin:ci-only -H 'Content-Type: application/json' -d '{"name":"CI"}' "$URL/api/assets")" = 201 ] || fail "could not save"
+docker run --rm --entrypoint sh -v /:/host:ro "$IMAGE" -c 'setpriv --reuid 1000 --regid 1000 --clear-groups python -c "
+from command_center.health import read_health
+r = read_health(\"ci\", 300); print(r); assert r[\"memory_total\"] and r[\"volumes\"]"' || fail "health"
 docker exec hcc-check docker --version || fail "docker CLI missing"
 docker exec hcc-check ip -V || fail "ip missing"
 echo; echo "image OK"

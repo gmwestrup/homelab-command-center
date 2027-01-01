@@ -1,0 +1,93 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Help - Homelab Command Center</title><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="stylesheet" href="/style.css"></head><body>
+<aside><div class="brand"><img class="logo-img" src="/icon.svg" alt="" width="44" height="44"><div><strong>Homelab Command Center</strong><small>Version __VERSION__</small></div></div><nav><a href="/#inventory">Asset inventory</a><a href="/#discovery">Device observations</a><a href="/#lifecycle">Lifecycle overview</a><a href="/#exchange">Import / export</a><a href="/status">Status</a><a class="active" href="/help">Help</a></nav><div class="side-bottom"><small>Your data stays on this device</small></div></aside>
+<main class="help">
+<header><div><p class="eyebrow">GUIDE</p><h1>Help</h1><p class="muted">How to use Homelab Command Center.</p></div><a class="button" href="https://github.com/gmwestrup/homelab-command-center" target="_blank" rel="noopener noreferrer">Project on GitHub</a></header>
+
+<section class="panel"><h2>On this page</h2>
+<ul class="toc"><li><a href="#start">Getting started</a></li><li><a href="#assets">Assets</a></li><li><a href="#devices">Devices found on your network</a></li><li><a href="#csv">Import and export</a></li><li><a href="#services">Services</a></li><li><a href="#containers">Containers</a></li><li><a href="#nas">NAS health</a></li><li><a href="#alerts">Alerts</a></li><li><a href="#settings">Settings</a></li><li><a href="#backup">Back up and update</a></li><li><a href="#problems">Fixing problems</a></li></ul></section>
+
+<section class="panel" id="start"><h2>Getting started</h2>
+<ol><li>On <a href="/status">Status</a>, choose <strong>Watch all with a port</strong> to start checking your containers, or <strong>+ Add service</strong> for anything else.</li>
+<li>On <a href="/#inventory">Asset inventory</a>, choose <strong>+ Add asset</strong> for the equipment you own: NAS, router, computers, spares.</li>
+<li>On <a href="/#discovery">Device observations</a>, choose <strong>Review</strong> next to each device and say which asset it belongs to.</li>
+<li>Set up <a href="#alerts">alerts</a> so you hear about problems without looking.</li></ol></section>
+
+<section class="panel" id="assets"><h2>Assets</h2>
+<p>An asset is a piece of equipment you own. Only the name is required. Add the purchase date and warranty end when you know them: <strong>Warranty attention</strong> counts assets whose warranty has ended or ends within 90 days.</p>
+<p>Choose <strong>Edit</strong> to change or delete an asset. Deleting one sends its linked devices back to the review queue. To keep a record of something you no longer use, set its status to <strong>Retired</strong> instead.</p></section>
+
+<section class="panel" id="devices"><h2>Devices found on your network</h2>
+<p>Devices come from a network scan, or from a list you export from your router. They wait here until you link them. Nothing becomes an asset by itself.</p>
+<ul><li><strong>Review</strong> links a device to an asset you already have, or creates a new one.</li>
+<li>One asset can have several devices, for example a computer with both Wi-Fi and a cable.</li>
+<li><strong>Link by MAC address</strong> appears when waiting devices have the same MAC address as an asset. It links them all at once.</li>
+<li>Linked it to the wrong asset? Choose <strong>View</strong>, then <strong>Unlink</strong>, and pick the right one.</li></ul>
+<p>A scan lists devices this machine has talked to recently, so some may be missing. A router export is usually more complete. Phones often use a changing, private address and can show up more than once.</p></section>
+
+<section class="panel" id="csv"><h2>Import and export</h2>
+<p><strong>Assets:</strong> <strong>Export CSV</strong> saves every asset to a file you can open in Excel. <strong>Import CSV</strong> reads the same columns, and only <code>name</code> is required. Rows with an ID that already exists are skipped. Rows without an ID are always added, so importing them twice makes duplicates.</p>
+<p><strong>Devices:</strong> <strong>Import observations</strong> needs the columns <code>mac</code> and <code>ip</code>, and can include <code>hostname</code>:</p>
+<pre>mac,ip,hostname
+02:00:00:00:00:14,192.0.2.14,living-room-plug</pre></section>
+
+<section class="panel" id="services"><h2>Services</h2>
+<p>A service is anything with a web page or a port. Each one is checked every few minutes. The address can be:</p>
+<ul><li>A web address, such as <code>http://127.0.0.1:8989</code>. It is up when it answers without a server error. Asking for a login counts as up.</li>
+<li>A machine and port, such as <code>127.0.0.1:5432</code>. It is up when the port is open. Use this for databases.</li></ul>
+<p><code>127.0.0.1</code> means the machine Command Center runs on. For another machine, use its own address.</p>
+<p>The bars show recent checks, newest on the right. Services marked <strong>From settings</strong> come from <code>CC_SERVICES</code> and are changed there.</p></section>
+
+<section class="panel" id="containers"><h2>Containers</h2>
+<p>This list shows the Docker containers on the same machine. Choose a number under <strong>Open</strong> to open that container's page, or <strong>Watch</strong> to check it as a service. Containers without a port cannot be watched, but you still get an alert if one crashes.</p>
+<p>Command Center only reads this list. It never starts, stops or changes a container. If the list is off, see <code>CC_DOCKER</code> under <a href="#settings">Settings</a>.</p></section>
+
+<section class="panel" id="nas"><h2>NAS health</h2>
+<p>Shows the processor, memory, temperatures, disk space and RAID state of the machine Command Center runs on. To see every volume, add this line under <code>volumes</code> in the collector:</p>
+<pre>- /:/host:ro</pre>
+<p>It is read-only. Command Center asks each volume only for its size and free space, and opens no files on it. Drive temperatures appear only when the NAS makes them available to Linux.</p>
+<h3>Add another NAS</h3>
+<ol><li>Think of a long random text of at least 16 characters. This is the token.</li>
+<li>On Command Center, add <code>CC_AGENT_TOKEN</code> with that text to the <code>web</code> part of the stack, and update it.</li>
+<li>On the other NAS, create a stack from <a href="https://github.com/gmwestrup/homelab-command-center/blob/main/compose.agent.yaml" target="_blank" rel="noopener noreferrer">compose.agent.yaml</a>. Set <code>CC_SERVER_URL</code> to the address of this page without <code>/help</code>, <code>CC_AGENT_TOKEN</code> to the same text, and <code>CC_HOST_NAME</code> to the name you want to see.</li></ol>
+<p>It appears within a minute. The token only allows sending health reports. It cannot open or change anything here.</p></section>
+
+<section class="panel" id="alerts"><h2>Alerts</h2>
+<p>The easiest way is ntfy, a free phone app that needs no account.</p>
+<ol><li>Install the <strong>ntfy</strong> app and subscribe to a long topic name that nobody could guess.</li>
+<li>Set <code>CC_ALERT_URL</code> to <code>https://ntfy.sh/</code> followed by that name.</li>
+<li>Update the stack, or restart the program. Then choose <strong>Send test alert</strong> on <a href="/status">Status</a>.</li></ol>
+<p>You get a message when a service fails two checks in a row, when a running container crashes or becomes unhealthy, and when it recovers. You also hear when a disk is almost full, a RAID loses a drive, or a NAS stops reporting. A container that stops cleanly stays quiet. A Discord webhook address works too.</p>
+<p>Anyone who knows the topic name can read the messages, so keep it private.</p></section>
+
+<section class="panel" id="settings"><h2>Settings</h2>
+<p>In Docker, these are environment variables in your stack or <code>.env</code> file. Update the stack after changing one.</p>
+<div class="table-wrap"><table><thead><tr><th>Setting</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>CC_PASSWORD</code></td><td>The login password. The user name is <code>admin</code>.</td></tr>
+<tr><td><code>CC_USERNAME</code></td><td>A different user name.</td></tr>
+<tr><td><code>CC_SERVICES</code></td><td>Services to check, as <code>Name=address</code> separated by commas.</td></tr>
+<tr><td><code>CC_SCAN_NETWORKS</code></td><td>The network to scan, such as <code>192.168.x.0/24</code>. Only scan networks you own.</td></tr>
+<tr><td><code>CC_DOCKER</code></td><td><code>1</code> shows the container list. The collector also needs access to <code>/var/run/docker.sock</code>, which is full control of Docker on that machine.</td></tr>
+<tr><td><code>CC_ALERT_URL</code></td><td>Where alerts are sent.</td></tr>
+<tr><td><code>CC_DISK_ALERT_PERCENT</code></td><td>How full a disk may get before it counts as a problem. The default is 95.</td></tr>
+<tr><td><code>CC_HOST_NAME</code></td><td>The name shown for this machine under NAS health.</td></tr>
+<tr><td><code>CC_AGENT_TOKEN</code></td><td>Lets other NAS boxes report here. Use at least 16 characters.</td></tr>
+<tr><td><code>CC_WATCH_INTERVAL</code></td><td>Seconds between checks. The default is 300.</td></tr>
+</tbody></table></div></section>
+
+<section class="panel" id="backup"><h2>Back up and update</h2>
+<p>Everything is kept in one folder: the one mounted at <code>/app/data</code> in Docker, or <code>%LOCALAPPDATA%\HomelabCommandCenter</code> for the Windows program. To back up, stop the program or stack, copy that folder, and start again.</p>
+<p>To update in Portainer, open the stack and choose <strong>Update the stack</strong> with <strong>Re-pull image</strong> switched on. On Windows, download the new program from GitHub. Your data is kept either way.</p>
+<p>Keep this page on your home network. Do not forward its port on your router.</p></section>
+
+<section class="panel" id="problems"><h2>Fixing problems</h2>
+<dl>
+<dt>A service says down, but it works</dt><dd>Check the address and port. <code>127.0.0.1</code> only works for services on the same machine. If the service is not a web page, use <code>address:port</code> without <code>http://</code>.</dd>
+<dt>“The collector is not running”</dt><dd>In Docker, make sure the <code>command-center-collector</code> container is running, and look at its log.</dd>
+<dt>No devices appear</dt><dd>Set <code>CC_SCAN_NETWORKS</code> to your real network. The collector must use host networking.</dd>
+<dt>No containers appear</dt><dd>Set <code>CC_DOCKER</code> to <code>1</code> and add the <code>docker.sock</code> line to the collector.</dd>
+<dt>“Port is already allocated” when starting</dt><dd>Another app uses that port. Change the left number in the <code>ports</code> line.</dd>
+<dt>A NAS does not appear, or says “not reporting”</dt><dd>Look at the log of <code>command-center-agent</code> on that NAS. It says why it could not report.</dd>
+<dt>The test alert does not arrive</dt><dd>Check that the topic name in the app and in <code>CC_ALERT_URL</code> match exactly.</dd>
+</dl>
+<p>Still stuck? <a href="https://github.com/gmwestrup/homelab-command-center/issues" target="_blank" rel="noopener noreferrer">Report it on GitHub</a>. Leave out real addresses, device names and passwords.</p></section>
+<footer>Homelab Command Center</footer></main></body></html>

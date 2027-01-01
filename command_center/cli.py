@@ -5,16 +5,19 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import time
+import threading
 from pathlib import Path
 
 from . import __version__, identity, register
+from .alerts import make_alerter
 from .app import AppConfig, create_server
+from .collector import Collector, queue_observations, run_checks
 from .containers import ContainerError, parse_docker_ps, read_docker_ps
 from .db import Database, utcnow
 from .discovery import DiscoveryError, filter_scope, parse_ip_neigh, parse_live_arp, parse_networks, read_live_arp
+from .health import host_name, run_agent
 from .oui import load_oui_csv
-from .services import check_service, parse_service_list
+from .services import parse_service_list
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 DEMO_NEIGH = """\
@@ -33,28 +36,54 @@ def _load_oui(path: str | None) -> dict[str, str]:
     return load_oui_csv(path) if path else {}
 
 
-def _observations_csv(observations) -> str:
-    """Turn scanned observations into the mac,ip CSV the review queue accepts.
-
-    Multicast and broadcast entries are skipped, because the queue only accepts unicast MACs.
-    """
-    lines = ["mac,ip"]
-    for obs in observations:
-        if not obs.mac or not obs.ip:
-            continue
-        if int(obs.mac.split(":")[0], 16) & 1:
-            continue
-        lines.append(f"{obs.mac},{obs.ip}")
-    return "\n".join(lines) + "\n"
+def _disk_limit() -> float:
+    text = os.environ.get("CC_DISK_ALERT_PERCENT", "").strip().rstrip("%") or "95"
+    if not text.isdigit() or not 50 <= int(text) <= 100:
+        raise ValueError("CC_DISK_ALERT_PERCENT must be a number from 50 to 100")
+    return float(text)
 
 
-def _scan_once(db: Database, network: str, networks, observations=None) -> tuple[int, str]:
-    if observations is None:
-        observations = parse_live_arp(read_live_arp())
-    observations = filter_scope(observations, networks)
-    text = _observations_csv(observations)
-    result = identity.import_observations(db, {"network": network, "source": "ARP scan", "csv": text})
-    return result["added"], text
+def _agent_token() -> str:
+    token = os.environ.get("CC_AGENT_TOKEN", "").strip()
+    if token and len(token) < 16:
+        raise ValueError("CC_AGENT_TOKEN must have at least 16 characters")
+    return token
+
+
+def _agent(args: argparse.Namespace) -> int:
+    """Report this machine's health to a Command Center on another machine."""
+    try:
+        token = _agent_token()
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if not token or not args.server.startswith(("http://", "https://")):
+        print("error: set CC_AGENT_TOKEN, and CC_SERVER_URL to the address of Command Center, "
+              "for example http://192.168.x.10:8080", file=sys.stderr)
+        return 2
+    if not sys.platform.startswith("linux"):
+        print("error: the agent runs on Linux only", file=sys.stderr)
+        return 2
+    try:
+        run_agent(args.server, token, host_name(), max(30, args.interval))
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def _collector(db: Database, args: argparse.Namespace) -> Collector:
+    """Build the collector from the settings. Raises ValueError for a bad setting."""
+    db.sync_settings_services({s.name: s.target for s in parse_service_list(args.services)})
+    return Collector(
+        db=db,
+        interval=max(30, args.interval),
+        networks=parse_networks(args.networks),
+        network_label=args.network,
+        docker=args.docker,
+        alerter=make_alerter(os.environ.get("CC_ALERT_URL"), os.environ.get("CC_ALERT_TOKEN"),
+                             os.environ.get("CC_ALERT_FORMAT")),
+        disk_limit=_disk_limit(),
+    )
 
 
 def _serve(args: argparse.Namespace) -> int:
@@ -63,18 +92,23 @@ def _serve(args: argparse.Namespace) -> int:
         print("error: refusing to listen on a network address without CC_PASSWORD. "
               "Set CC_PASSWORD, or use --host 127.0.0.1.", file=sys.stderr)
         return 2
-    try:
-        services = parse_service_list(os.environ.get("CC_SERVICES"))
-    except ValueError as exc:
-        print(f"error: CC_SERVICES: {exc}", file=sys.stderr)
-        return 2
     db = Database(args.db)
+    collector = None
+    try:
+        agent_token = _agent_token()
+        if args.collect:
+            collector = _collector(db, args)
+        elif args.services:
+            db.sync_settings_services({s.name: s.target for s in parse_service_list(args.services)})
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     config = AppConfig(
         db=db,
         password=password,
         username=os.environ.get("CC_USERNAME", "admin"),
-        services=services,
         docker_enabled=_env_flag("CC_DOCKER"),
+        agent_token=agent_token,
         oui_table=_load_oui(os.environ.get("CC_OUI_FILE")),
     )
     try:
@@ -84,11 +118,15 @@ def _serve(args: argparse.Namespace) -> int:
               "Another program may be using it. Set CC_PORT to a different number.", file=sys.stderr)
         return 1
     print(f"Homelab Command Center {__version__} listening on http://{args.host}:{args.port}", flush=True)
+    stop = threading.Event()
+    if collector:
+        threading.Thread(target=collector.run, args=(stop,), daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        stop.set()
         server.server_close()
     return 0
 
@@ -114,8 +152,8 @@ def _scan(args: argparse.Namespace) -> int:
         print("error: no scan range given. Use --networks or CC_SCAN_NETWORKS.", file=sys.stderr)
         return 2
     try:
-        observations = parse_live_arp(Path(args.arp_file).read_text(encoding="utf-8")) if args.arp_file else None
-        added, _ = _scan_once(Database(args.db), args.network, networks, observations)
+        text = Path(args.arp_file).read_text(encoding="utf-8") if args.arp_file else read_live_arp()
+        added = queue_observations(Database(args.db), args.network, filter_scope(parse_live_arp(text), networks))
     except (OSError, DiscoveryError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -123,26 +161,22 @@ def _scan(args: argparse.Namespace) -> int:
     return 0
 
 
-def _run_checks(db: Database, specs) -> int:
-    failures = 0
-    for spec in specs:
-        row = check_service(spec, utcnow())
-        db.record_service_check(row["name"], row["status"], row["detail"], row["checked_at"])
-        print(f"{row['status']:5} {row['name']}: {row['detail']}")
-        failures += row["status"] != "up"
-    return 1 if failures else 0
-
-
 def _check(args: argparse.Namespace) -> int:
+    db = Database(args.db)
     try:
-        specs = parse_service_list(args.services)
+        if args.services:
+            db.sync_settings_services({s.name: s.target for s in parse_service_list(args.services)})
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    if not specs:
-        print("error: no services given. Use --services or CC_SERVICES.", file=sys.stderr)
+    rows = run_checks(db)
+    if not rows:
+        print("error: no services to check. Use --services or CC_SERVICES, or add one on the Status page.",
+              file=sys.stderr)
         return 2
-    return _run_checks(Database(args.db), specs)
+    for row in rows:
+        print(f"{row['status']:5} {row['name']}: {row['detail']}")
+    return 1 if any(row["status"] == "down" for row in rows) else 0
 
 
 def _containers(args: argparse.Namespace) -> int:
@@ -157,41 +191,18 @@ def _containers(args: argparse.Namespace) -> int:
 
 
 def _watch(args: argparse.Namespace) -> int:
-    """Run checks, container snapshots and scans on an interval until stopped.
-
-    A scan is recorded only when the set of devices changes, so unchanged networks
-    do not grow the history on every cycle.
-    """
+    """Run checks, container snapshots, scans and alerts on an interval until stopped."""
     try:
-        specs = parse_service_list(args.services)
-        networks = parse_networks(args.networks)
+        collector = _collector(Database(args.db), args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    db = Database(args.db)
-    last_seen: frozenset | None = None
-    print(f"Watching every {args.interval}s. Press Ctrl+C to stop.", flush=True)
+    print(f"Watching every {collector.interval}s. Press Ctrl+C to stop.", flush=True)
     try:
-        while True:
-            if specs:
-                _run_checks(db, specs)
-            if args.docker:
-                try:
-                    db.replace_containers(parse_docker_ps(read_docker_ps()), utcnow())
-                except ContainerError as exc:
-                    print(f"containers: {exc}", file=sys.stderr)
-            if networks:
-                try:
-                    observations = filter_scope(parse_live_arp(read_live_arp()), networks)
-                    key = frozenset((o.mac, o.ip) for o in observations if o.mac and o.ip)
-                    if key != last_seen:
-                        _scan_once(db, args.network, networks, observations)
-                        last_seen = key
-                except (DiscoveryError, ValueError) as exc:
-                    print(f"scan: {exc}", file=sys.stderr)
-            time.sleep(args.interval)
+        collector.run()
     except KeyboardInterrupt:
-        return 0
+        pass
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -204,10 +215,21 @@ def main(argv: list[str] | None = None) -> int:
     default_network = os.environ.get("CC_NETWORK_LABEL", "lan")
     default_services = os.environ.get("CC_SERVICES", "")
 
+    def add_collector_options(command: argparse.ArgumentParser) -> None:
+        command.add_argument("--interval", type=int, default=int(os.environ.get("CC_WATCH_INTERVAL") or 300),
+                             help="seconds between checks (at least 30)")
+        command.add_argument("--services", default=default_services, help="Name=URL or Name=host:port list")
+        command.add_argument("--networks", default=default_networks)
+        command.add_argument("--network", default=default_network)
+        command.add_argument("--docker", action="store_true", default=_env_flag("CC_DOCKER"))
+
     serve = sub.add_parser("serve", help="run the web interface and JSON API")
     serve.add_argument("--host", default=os.environ.get("CC_HOST", "127.0.0.1"))
     serve.add_argument("--port", type=int, default=int(os.environ.get("CC_PORT", "8080")))
     serve.add_argument("--db", default=default_db)
+    serve.add_argument("--collect", action="store_true",
+                       help="also run checks, snapshots, scans and alerts in this program")
+    add_collector_options(serve)
     serve.set_defaults(func=_serve)
 
     demo = sub.add_parser("demo", help="load clearly labeled sample data")
@@ -231,13 +253,14 @@ def main(argv: list[str] | None = None) -> int:
     containers.set_defaults(func=_containers)
 
     watch = sub.add_parser("watch", help="run checks, snapshots and scans on an interval")
-    watch.add_argument("--interval", type=int, default=int(os.environ.get("CC_WATCH_INTERVAL", "300")))
-    watch.add_argument("--services", default=default_services)
-    watch.add_argument("--networks", default=default_networks)
-    watch.add_argument("--network", default=default_network)
-    watch.add_argument("--docker", action="store_true", default=_env_flag("CC_DOCKER"))
+    add_collector_options(watch)
     watch.add_argument("--db", default=default_db)
     watch.set_defaults(func=_watch)
+
+    agent = sub.add_parser("agent", help="report this machine's health to Command Center on another machine")
+    agent.add_argument("--server", default=os.environ.get("CC_SERVER_URL", ""), help="address of Command Center")
+    agent.add_argument("--interval", type=int, default=int(os.environ.get("CC_WATCH_INTERVAL") or 300))
+    agent.set_defaults(func=_agent)
 
     args = parser.parse_args(argv)
     return args.func(args)

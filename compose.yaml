@@ -19,6 +19,7 @@ services:
     environment:
       CC_PASSWORD: "${CC_PASSWORD:?Set CC_PASSWORD}"
       CC_USERNAME: "${CC_USERNAME:-admin}"
+      CC_AGENT_TOKEN: "${CC_AGENT_TOKEN:-}"
       PUID: "${PUID:-1000}"
       PGID: "${PGID:-1000}"
 
@@ -36,10 +37,17 @@ services:
       CC_NETWORK_LABEL: "${CC_NETWORK_LABEL:-lan}"
       CC_WATCH_INTERVAL: "${CC_WATCH_INTERVAL:-300}"
       CC_DOCKER: "${CC_DOCKER:-0}"
+      CC_HOST_NAME: "${CC_HOST_NAME:-}"
+      CC_DISK_ALERT_PERCENT: "${CC_DISK_ALERT_PERCENT:-95}"
+      CC_ALERT_URL: "${CC_ALERT_URL:-}"
+      CC_ALERT_TOKEN: "${CC_ALERT_TOKEN:-}"
+      CC_ALERT_FORMAT: "${CC_ALERT_FORMAT:-}"
       PUID: "${PUID:-1000}"
       PGID: "${PGID:-1000}"
-    # For container snapshots, set CC_DOCKER=1 and uncomment the lines below.
-    # Read SECURITY.md first: socket access is effectively root on the host.
-    # volumes:
-    #   - ${CC_DATA_DIR:-./data}:/app/data
-    #   - /var/run/docker.sock:/var/run/docker.sock:ro
+    volumes:
+      - ${CC_DATA_DIR:-./data}:/app/data
+      # Optional: disk space of every volume. Read-only, and no file is opened.
+      # - /:/host:ro
+      # Optional: the container list (also set CC_DOCKER=1). Read SECURITY.md first:
+      # socket access is effectively root on the host.
+      # - /var/run/docker.sock:/var/run/docker.sock:ro

@@ -1,0 +1,151 @@
+"""The background loop: service checks, container snapshots, scans and alerts.
+
+The web page and the collector may run in different containers. They talk through the
+database: the page leaves a request, and the collector picks it up within seconds.
+"""
+
+from __future__ import annotations
+
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+from . import identity
+from .alerts import Alerter, deliver, update_container_alerts, update_host_alerts, update_service_alerts
+from .containers import ContainerError, parse_docker_ps, read_docker_ps
+from .db import Database, utcnow
+from .discovery import DiscoveryError, filter_scope, parse_live_arp, read_live_arp
+from .health import host_name, read_health
+from .services import check_service, make_spec
+
+POLL_SECONDS = 2
+
+
+def observations_csv(observations) -> str:
+    """Turn scanned observations into the mac,ip CSV the review queue accepts.
+
+    Multicast and broadcast entries are skipped, because the queue only accepts unicast MACs.
+    """
+    lines = ["mac,ip"]
+    for obs in observations:
+        if obs.mac and obs.ip and not int(obs.mac.split(":")[0], 16) & 1:
+            lines.append(f"{obs.mac},{obs.ip}")
+    return "\n".join(lines) + "\n"
+
+
+def queue_observations(db: Database, network: str, observations) -> int:
+    result = identity.import_observations(
+        db, {"network": network, "source": "ARP scan", "csv": observations_csv(observations)})
+    return result["added"]
+
+
+def run_checks(db: Database) -> list[dict[str, str]]:
+    """Check every service once, a few at a time, and record the results."""
+    specs = [make_spec(s["name"], s["target"]) for s in db.list_services()]
+    if not specs:
+        return []
+    now = utcnow()
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        rows = list(pool.map(lambda spec: check_service(spec, now), specs))
+    current = {s["name"] for s in db.list_services()}  # one may have been removed meanwhile
+    for row in rows:
+        if row["name"] in current:
+            db.record_service_check(row["name"], row["status"], row["detail"], row["checked_at"])
+    return rows
+
+
+def collector_is_running(meta: dict[str, str]) -> bool:
+    try:
+        seen = datetime.fromisoformat(meta["collector_at"])
+        limit = 2 * int(meta["collector_interval"]) + 120
+    except (KeyError, ValueError):
+        return False
+    return (datetime.now(timezone.utc) - seen).total_seconds() < limit
+
+
+@dataclass
+class Collector:
+    db: Database
+    interval: int = 300
+    networks: list = field(default_factory=list)
+    network_label: str = "lan"
+    docker: bool = False
+    alerter: Alerter | None = None
+    disk_limit: float = 95
+    _last_seen: frozenset | None = None
+
+    def _containers(self) -> None:
+        try:
+            rows = parse_docker_ps(read_docker_ps())
+        except ContainerError as exc:
+            print(f"containers: {exc}", file=sys.stderr)
+            self.db.set_meta("containers_error", str(exc))
+            return
+        before = self.db.list_containers()
+        self.db.replace_containers(rows, utcnow())
+        self.db.set_meta("containers_error", "")
+        update_container_alerts(self.db, before, rows)
+
+    def _scan(self) -> None:
+        """Record a scan only when the set of devices changed, so history stays small."""
+        try:
+            observations = filter_scope(parse_live_arp(read_live_arp()), self.networks)
+            key = frozenset((o.mac, o.ip) for o in observations if o.mac and o.ip)
+            if key and key != self._last_seen:
+                queue_observations(self.db, self.network_label, observations)
+                self._last_seen = key
+        except (DiscoveryError, ValueError) as exc:
+            print(f"scan: {exc}", file=sys.stderr)
+
+    def cycle(self, scan: bool = True) -> None:
+        for row in run_checks(self.db):
+            if row["status"] == "down":
+                print(f"down  {row['name']}: {row['detail']}", flush=True)
+        update_service_alerts(self.db)
+        if self.docker:
+            self._containers()
+        if scan and self.networks:
+            self._scan()
+        report = read_health(host_name(), self.interval)
+        if report:
+            self.db.save_host(report, "local", utcnow())
+        update_host_alerts(self.db, self.disk_limit)
+        deliver(self.db, self.alerter, self.disk_limit)
+        self.db.set_meta("collector_at", utcnow())
+
+    def _requests(self) -> None:
+        if self.db.take_meta("request_check"):
+            self.cycle(scan=False)
+        if self.db.take_meta("request_alert_test"):
+            result = "Alerts are not set up. Set CC_ALERT_URL."
+            if self.alerter:
+                try:
+                    self.alerter.send("Test", "Homelab Command Center alerts are working.")
+                    result = "Test alert sent."
+                except (OSError, ValueError) as exc:
+                    result = f"Could not send the test alert ({type(exc).__name__}). Check CC_ALERT_URL."
+            self.db.set_meta("alert_test_result", result)
+
+    def announce(self) -> None:
+        self.db.set_meta("collector_interval", str(self.interval))
+        self.db.set_meta("collector_docker", "1" if self.docker else "0")
+        self.db.set_meta("disk_limit", str(self.disk_limit))
+        self.db.set_meta("alerts_on", "1" if self.alerter else "0")
+        self.db.set_meta("collector_at", utcnow())
+
+    def run(self, stop: threading.Event | None = None) -> None:
+        stop = stop or threading.Event()
+        self.announce()
+        next_cycle = 0.0
+        while not stop.is_set():
+            try:
+                if time.monotonic() >= next_cycle:
+                    next_cycle = time.monotonic() + self.interval
+                    self.cycle()
+                self._requests()
+            except Exception as exc:  # one bad cycle must not end monitoring
+                print(f"collector: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            stop.wait(POLL_SECONDS)

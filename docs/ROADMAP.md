@@ -1,6 +1,6 @@
 # Roadmap
 
-## 0.1.0 (this release)
+## 0.1.0
 - Asset register with lifecycle and warranty fields, and CSV exchange
 - Device review queue from router, DHCP and ARP scan observations
 - Service checks and a status page
@@ -8,17 +8,25 @@
 - Localhost by default, password required for network access
 
 ## 0.2.0
-- Undo a link, and reassign a device to a different asset, with history
-- Merge assets when a device changes its MAC address
-- Warranty and lifecycle reminders
-- Alerts when a service goes down (ntfy or email webhook)
+- Undo a link and link the device to a different asset, with history
+- Delete assets
+- Add services on the Status page, or watch a container with a click
+- Recent results and uptime for each service
+- Alerts when a service or container goes down
 
-## 0.3.0
-- Network and IP address records, with VLAN and subnet locations
-- QR labels for assets
+## 0.3.0 (this release)
+- NAS health for this machine and others: processor, memory, temperatures, disk space, RAID
+- Link devices to assets by MAC address in one step
+
+## 0.4.0
 - Media pipeline view: track a download from request to import (SABnzbd, Sonarr, Radarr, Audiobookshelf)
+- Warranty and lifecycle reminders through alerts
+- Containers on other machines
 
 ## Later
+- Network and IP address records, with VLAN and subnet locations
+- QR labels for assets
+- Certificate expiry dates
 - Read-only adapters for routers and switches that offer a supported API, verified per model
 - Accounts, roles and an audit log
 - HTTPS support and a Docker edition for production use

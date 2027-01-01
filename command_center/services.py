@@ -12,11 +12,14 @@ when a connection opens. Checks only contact the addresses you list.
 
 from __future__ import annotations
 
+import http.client
 import socket
+import ssl
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 DEFAULT_TIMEOUT = 5.0
 
@@ -33,6 +36,35 @@ class ServiceSpec:
     def kind(self) -> str:
         return "http" if self.url else "tcp"
 
+    @property
+    def target(self) -> str:
+        if self.url:
+            return self.url
+        return f"[{self.host}]:{self.port}" if ":" in (self.host or "") else f"{self.host}:{self.port}"
+
+
+def make_spec(name: str, target: str) -> ServiceSpec:
+    """Validate one service. The target is an http(s) URL or host:port."""
+    name, target = name.strip(), target.strip()
+    if not name or len(name) > 60 or not name.isprintable():
+        raise ValueError("Enter a service name of up to 60 characters")
+    if not target or len(target) > 300 or not target.isprintable() or " " in target:
+        raise ValueError(f"{name}: enter an http(s) URL or host:port")
+    if target.lower().startswith(("http://", "https://")):
+        parts = urlsplit(target)
+        if not parts.hostname:
+            raise ValueError(f"{name}: the URL has no host name")
+        if parts.username or parts.password:
+            raise ValueError(f"{name}: leave user names and passwords out of the URL")
+        parts.port  # raises ValueError when out of range
+        return ServiceSpec(name=name, url=target)
+    host, colon, port_text = target.rpartition(":")
+    if not colon or not host or "/" in host:
+        raise ValueError(f"{name}: expected host:port or an http(s) URL, got {target!r}")
+    if not port_text.isdigit() or not 1 <= int(port_text) <= 65535:
+        raise ValueError(f"{name}: port must be 1 to 65535, got {port_text!r}")
+    return ServiceSpec(name=name, host=host.strip("[]"), port=int(port_text))
+
 
 def parse_service_list(text: str | None) -> list[ServiceSpec]:
     specs: list[ServiceSpec] = []
@@ -41,23 +73,25 @@ def parse_service_list(text: str | None) -> list[ServiceSpec]:
         if not item:
             continue
         name, sep, target = item.partition("=")
-        name, target = name.strip(), target.strip()
-        if not sep or not name or not target:
+        if not sep or not name.strip() or not target.strip():
             raise ValueError(f"expected 'Name=URL' or 'Name=host:port', got {item!r}")
-        if target.lower().startswith(("http://", "https://")):
-            specs.append(ServiceSpec(name=name, url=target))
-            continue
-        host, colon, port_text = target.rpartition(":")
-        if not colon or not host:
-            raise ValueError(f"{name}: expected host:port or an http(s) URL, got {target!r}")
-        try:
-            port = int(port_text)
-        except ValueError as exc:
-            raise ValueError(f"{name}: port must be a number, got {port_text!r}") from exc
-        if not 1 <= port <= 65535:
-            raise ValueError(f"{name}: port out of range: {port}")
-        specs.append(ServiceSpec(name=name, host=host.strip("[]"), port=port))
+        specs.append(make_spec(name, target))
     return specs
+
+
+def _http_status(spec: ServiceSpec, method: str) -> int:
+    # Home services often use self-signed certificates. No secrets are sent, and the
+    # question is only whether the service answers, so the certificate is not checked.
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    request = urllib.request.Request(spec.url, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=spec.timeout, context=context) as response:
+            return response.status
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        return exc.code
 
 
 def check_service(spec: ServiceSpec, checked_at: str) -> dict[str, str]:
@@ -65,22 +99,20 @@ def check_service(spec: ServiceSpec, checked_at: str) -> dict[str, str]:
     started = time.monotonic()
     try:
         if spec.url:
-            request = urllib.request.Request(spec.url, method="HEAD")
-            try:
-                with urllib.request.urlopen(request, timeout=spec.timeout) as response:
-                    code = response.status
-            except urllib.error.HTTPError as exc:
-                code = exc.code
+            code = _http_status(spec, "HEAD")
+            if code >= 500:  # some servers do not support HEAD
+                code = _http_status(spec, "GET")
             status = "up" if code < 500 else "down"
             detail = f"HTTP {code}"
         else:
             with socket.create_connection((spec.host, spec.port), timeout=spec.timeout):
                 pass
             status = "up"
-            detail = "TCP connect ok"
-    except (OSError, ValueError) as exc:
+            detail = "Port is open"
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         status = "down"
-        detail = f"{type(exc).__name__}: {exc}"[:200]
+        reason = getattr(exc, "reason", None) or exc
+        detail = (getattr(reason, "strerror", None) or str(reason) or type(exc).__name__)[:200]
     elapsed_ms = int((time.monotonic() - started) * 1000)
     return {
         "name": spec.name,

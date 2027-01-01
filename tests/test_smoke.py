@@ -18,8 +18,11 @@ sys.path.insert(0, str(ROOT))
 
 from command_center import __version__, identity, register  # noqa: E402
 from command_center.app import AppConfig, create_server  # noqa: E402
-from command_center.containers import parse_docker_ps  # noqa: E402
-from command_center.db import ASSETS_SQL, FIELDS, OBSERVATION_MIGRATION, Database  # noqa: E402
+from command_center import health  # noqa: E402
+from command_center.alerts import host_problems, make_alerter, update_host_alerts, update_container_alerts, update_service_alerts, deliver  # noqa: E402
+from command_center.collector import Collector, collector_is_running, run_checks  # noqa: E402
+from command_center.containers import describe, parse_docker_ps, published_ports  # noqa: E402
+from command_center.db import ASSETS_SQL, FIELDS, OBSERVATION_MIGRATION, Database, utcnow  # noqa: E402
 from command_center.discovery import (  # noqa: E402
     filter_scope,
     parse_ip_neigh,
@@ -253,7 +256,7 @@ def test_localhost_server_and_api_basics():
         assert status == 200 and len(json.loads(body)) == 1
         assert _request(server, "GET", "/status")[0] == 200
         assert b"Version " + __version__.encode() in _request(server, "GET", "/")[1]
-        for path in ("/", "/style.css", "/ui.js", "/icon.svg"):
+        for path in ("/", "/style.css", "/ui.js", "/help", "/status", "/status.js", "/icon.svg"):
             assert _request(server, "GET", path)[0] == 200, path
         status, _ = _request(server, "POST", "/api/assets", {"name": "Evil"}, {"Origin": "http://evil.example"})
         assert status == 403
@@ -285,6 +288,297 @@ def test_container_refresh_refused_when_disabled():
     finally:
         server.shutdown()
         server.server_close()
+
+
+class FakeAlerter:
+    def __init__(self):
+        self.sent, self.broken = [], False
+
+    def send(self, title, message):
+        if self.broken:
+            raise OSError("offline")
+        self.sent.append((title, message))
+
+
+def _record(db, name, *statuses):
+    for status in statuses:
+        db.record_service_check(name, status, "test", NOW)
+
+
+def test_service_alert_needs_two_failures_and_recovers_once():
+    db, alerter = fresh_db(), FakeAlerter()
+    db.add_service("Plex", "127.0.0.1:1")
+    _record(db, "Plex", "up", "down")
+    update_service_alerts(db)
+    deliver(db, alerter)
+    assert alerter.sent == []  # one hiccup must NOT alert
+    _record(db, "Plex", "down")
+    alerter.broken = True
+    update_service_alerts(db)
+    deliver(db, alerter)
+    alerter.broken = False
+    for _ in range(3):  # a failed delivery is retried, and then sent only once
+        update_service_alerts(db)
+        deliver(db, alerter)
+    assert [t for t, _ in alerter.sent] == ["Problem"]
+    _record(db, "Plex", "up")
+    for _ in range(2):
+        update_service_alerts(db)
+        deliver(db, alerter)
+    assert [t for t, _ in alerter.sent] == ["Problem", "Recovered"]
+
+
+def _box(name, state, status):
+    return {"container_id": name, "name": name, "image": "img", "state": state, "status": status, "ports": ""}
+
+
+def test_container_alert_only_for_crashes_of_running_containers():
+    db, alerter = fresh_db(), FakeAlerter()
+    before = [_box("a", "running", "Up 1 hour"), _box("b", "running", "Up 1 hour"),
+              _box("c", "running", "Up 1 hour (healthy)"), _box("old", "exited", "Exited (137) 2 months ago")]
+    after = [_box("a", "exited", "Exited (1) 5 seconds ago"), _box("b", "exited", "Exited (0) 5 seconds ago"),
+             _box("c", "running", "Up 1 hour (unhealthy)"), _box("old", "exited", "Exited (137) 2 months ago")]
+    db.replace_containers(after, NOW)
+    update_container_alerts(db, before, after)
+    deliver(db, alerter)
+    assert sorted(m for _, m in alerter.sent) == ["Container a stopped with exit code 1", "Container c is unhealthy"]
+
+
+def test_alert_settings():
+    assert make_alerter("") is None
+    assert make_alerter("https://ntfy.sh/topic").format == "ntfy"
+    assert make_alerter("https://discord.com/api/webhooks/1/x").format == "discord"
+    assert "topic" not in repr(make_alerter("https://ntfy.sh/topic"))
+    for bad in ("ntfy.sh/topic", "ftp://host/x"):
+        try:
+            make_alerter(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {bad}")
+
+
+def test_services_from_settings_and_page():
+    db = fresh_db()
+    db.sync_settings_services({"Plex": "127.0.0.1:32400", "Old": "127.0.0.1:1"})
+    db.add_service("Mine", "127.0.0.1:2")
+    for name in ("Mine", "plex"):
+        try:
+            db.add_service(name, "127.0.0.1:3")
+        except ValueError:
+            continue
+        raise AssertionError("accepted a duplicate name")
+    try:
+        db.remove_service("Plex")
+        raise AssertionError("removed a service that belongs to the settings")
+    except ValueError:
+        pass
+    db.sync_settings_services({"Plex": "127.0.0.1:32401"})
+    assert [(s["name"], s["target"]) for s in db.list_services()] == [("Mine", "127.0.0.1:2"), ("Plex", "127.0.0.1:32401")]
+    _record(db, "Mine", "up", "down", "up", "up")
+    mine = db.service_overview("2000-01-01")[0]
+    assert (mine["status"], mine["uptime"], mine["recent"]) == ("up", 75.0, ["up", "down", "up", "up"])
+    db.remove_service("Mine")
+    assert db.service_history("Mine", 5) == []
+
+
+def test_container_ports_and_names():
+    ports = "3000-3001/tcp, 0.0.0.0:7080-7081->8080-8081/tcp, [::]:7080-7081->8080-8081/tcp, 127.0.0.1:5432->5432/tcp, 0.0.0.0:53->53/udp"
+    assert published_ports(ports) == [{"port": 5432, "host": "127.0.0.1"}, {"port": 7080, "host": ""}, {"port": 7081, "host": ""}]
+    row = _box("x", "running", "Up 7 hours") | {"image": "sha256:" + "ab" * 32}
+    assert describe(row)["image_short"] == "untagged (abababababab)"
+
+
+def test_non_http_reply_is_down_not_a_crash():
+    import socket
+
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(2)
+
+    def reply():
+        for _ in range(1):
+            conn, _addr = listener.accept()
+            conn.recv(1024)
+            conn.sendall(b"not http at all\r\n\r\n")
+            conn.close()
+
+    threading.Thread(target=reply, daemon=True).start()
+    spec = ServiceSpec(name="odd", url=f"http://127.0.0.1:{listener.getsockname()[1]}", timeout=2)
+    assert check_service(spec, NOW)["status"] == "down"
+    listener.close()
+
+
+def test_page_hands_checks_to_the_collector():
+    db = fresh_db()
+    server = _serve(AppConfig(db=db))
+    try:
+        assert _request(server, "POST", "/api/services", {"name": "Here", "target": f"127.0.0.1:{server.server_port}"})[0] == 201
+        assert _request(server, "POST", "/api/services", {"name": "Bad", "target": "nonsense"})[0] == 400
+        assert json.loads(_request(server, "POST", "/api/services/run")[1]) == {"queued": False, "checked": 1}
+        collector = Collector(db=db, interval=300)
+        collector.announce()
+        assert collector_is_running(db.all_meta())
+        assert _request(server, "POST", "/api/services/run")[0] == 202
+        collector._requests()
+        assert len(db.service_history("Here", 10)) == 2
+        status = json.loads(_request(server, "GET", "/api/status")[1])
+        assert status["services"][0]["status"] == "up" and status["collector_running"]
+        evil = {"Origin": "http://evil.example"}
+        assert _request(server, "DELETE", "/api/services/Here", headers=evil)[0] == 403
+        assert _request(server, "DELETE", "/api/services/Here")[0] == 200
+        assert run_checks(db) == []
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_unlink_and_delete_return_devices_to_the_queue():
+    db = fresh_db()
+    identity.import_observations(db, {"network": "lan", "source": "Router", "csv": "mac,ip\n020000000001,192.0.2.1\n"})
+    device = identity.observed_devices(db)[0]["id"]
+    first = register.put(db, {"name": "Wrong"})
+    second = register.put(db, {"name": "Right"})
+    identity.identify(db, device, {"asset_id": first["id"]})
+    identity.unlink(db, device)
+    assert identity.observed_devices(db)[0]["asset_id"] is None
+    assert len(register.all_assets(db)) == 2
+    identity.identify(db, device, {"asset_id": second["id"]})
+    identity.delete_asset(db, second["id"])
+    assert identity.observed_devices(db)[0]["asset_id"] is None
+    assert [(h["action"], h["asset_name"]) for h in identity.link_history(db, device)] == [
+        ("unlinked", "Right"), ("linked", "Right"), ("unlinked", "Wrong"), ("linked", "Wrong")]
+
+
+def _tree(files):
+    _counter[0] += 1
+    root = Path(TMP) / f"tree-{_counter[0]}"
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    return root
+
+
+def test_volumes_and_raid_from_a_nas():
+    from types import SimpleNamespace
+
+    proc = _tree({"self/mounts":
+        "overlay / overlay rw 0 0\n"
+        "/dev/md0 /host ext4 ro 0 0\n"
+        "/dev/mapper/ug-volume1 /host/volume1/@docker btrfs ro 0 0\n"
+        "/dev/mapper/ug-volume1 /host/volume1 btrfs ro 0 0\n"
+        "/dev/md2 /host/volume10 ext4 ro 0 0\n"
+        "/dev/md3 /host/volume2 ext4 ro 0 0\n"
+        "nas:/export /host/remote nfs ro 0 0\n"
+        "/dev/sdz1 /host/My\\040Disk ext4 ro 0 0\n"
+        "/dev/sdy1 /etc/hosts ext4 rw 0 0\n"})
+    system = _tree({"block/dm-0/dm/name": "ug-volume1", "block/dm-0/slaves/md1": "",
+                    "block/md1/md/level": "raid5", "block/md1/md/degraded": "1", "block/md1/md/sync_action": "recover",
+                    "block/md2/md/level": "raid1", "block/md2/md/degraded": "0", "block/md2/md/sync_action": "idle"})
+    asked = []
+
+    def statvfs(path):
+        asked.append(path)
+        blocks = 1000 if path == "/host" else 10**9
+        return SimpleNamespace(f_blocks=blocks, f_frsize=4096, f_bfree=blocks // 4, f_bavail=blocks // 4)
+
+    found = health.volumes(proc, system, statvfs)
+    # The small system partition, the network share and Docker's own files must NOT appear.
+    assert [v["name"] for v in found] == ["My Disk", "volume1", "volume2", "volume10"]
+    assert "/host/remote" not in asked and "/etc/hosts" not in asked
+    by_name = {v["name"]: v for v in found}
+    assert by_name["volume1"]["raid"] == {"level": "raid5", "missing": 1, "action": "recover"}
+    assert by_name["volume10"]["raid"] == {"level": "raid1", "missing": 0, "action": ""}
+    assert by_name["volume2"]["raid"] is None
+    assert by_name["volume1"]["percent"] == 75.0
+
+
+def test_temperatures_and_memory():
+    system = _tree({"class/hwmon/hwmon0/name": "coretemp", "class/hwmon/hwmon0/temp1_input": "51000",
+                    "class/hwmon/hwmon1/name": "drivetemp", "class/hwmon/hwmon1/temp1_input": "38000",
+                    "class/hwmon/hwmon2/name": "acpitz", "class/hwmon/hwmon2/temp1_input": "99000"})
+    assert health.temperatures(system) == (51, 38)
+    assert health.memory(_tree({"meminfo": "MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 600 kB\n"})) == (409600, 1024000)
+    assert health.memory(_tree({"x": ""})) is None
+
+
+def _report(name="Backup", percent=50, missing=0):
+    return {"name": name, "interval": 300, "cpu": 5, "volumes": [
+        {"name": "volume1", "total": 100, "used": percent, "free": 100 - percent, "percent": percent,
+         "raid": {"level": "raid5", "missing": missing, "action": ""}}]}
+
+
+def test_health_alerts():
+    db, alerter = fresh_db(), FakeAlerter()
+
+    def cycle(report, when=None):
+        db.save_host(health.clean_report(report), "agent", when or utcnow())
+        update_host_alerts(db, 95)
+        deliver(db, alerter, 95)
+        return [t for t, _ in alerter.sent]
+
+    assert cycle(_report(percent=94)) == []
+    assert cycle(_report(percent=96, missing=1)) == ["Problem", "Problem"]
+    assert cycle(_report(percent=94, missing=1)) == ["Problem", "Problem"]  # just under: must NOT flap
+    assert cycle(_report(percent=80)) == ["Problem", "Problem", "Recovered", "Recovered"]
+    assert cycle(_report(), NOW)[-1] == "Problem"
+    assert list(host_problems(db, 95)) == ["host:Backup|late"]
+    assert cycle(_report())[-1] == "Recovered"
+
+
+def test_reports_are_cleaned():
+    messy = _report() | {"cpu": "<script>", "memory_total": True, "extra": 1, "interval": 1e999}
+    messy["volumes"] += ["junk", {"name": "x"}, _report()["volumes"][0] | {"percent": 500}]
+    clean = health.clean_report(messy)
+    assert clean["cpu"] is None and clean["memory_total"] is None and "extra" not in clean
+    assert len(clean["volumes"]) == 1 and clean["interval"] == 300
+    for bad in ([], {}, {"name": ""}, {"name": "x", "volumes": 5}):
+        try:
+            health.clean_report(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {bad}")
+
+
+def test_agent_token_allows_reports_and_nothing_else():
+    db, token = fresh_db(), "a-test-token-of-20-ch"
+    db.save_host(health.clean_report(_report("Main")), "local", utcnow())
+    password = "contrase\u00f1a"
+    server = _serve(AppConfig(db=db, password=password, agent_token=token))
+    url = f"http://127.0.0.1:{server.server_port}"
+    try:
+        health.send_report(url, token, _report())
+        assert [h["name"] for h in db.list_hosts()] == ["Main", "Backup"]
+        bearer = {"Authorization": f"Bearer {token}"}
+        assert _request(server, "POST", "/api/agent/report", _report("Main"), bearer)[0] == 400
+        assert _request(server, "POST", "/api/agent/report", _report(), {"Authorization": "Bearer wrong"})[0] == 401
+        assert _request(server, "GET", "/api/status", headers=bearer)[0] == 401
+        assert _request(server, "POST", "/api/assets", {"name": "x"}, bearer)[0] == 401
+        login = {"Authorization": "Basic " + base64.b64encode(f"admin:{password}".encode()).decode()}
+        assert len(json.loads(_request(server, "GET", "/api/status", headers=login)[1])["hosts"]) == 2
+        assert _request(server, "DELETE", "/api/hosts/Backup", headers=login)[0] == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+    server = _serve(AppConfig(db=db))
+    try:
+        assert _request(server, "POST", "/api/agent/report", _report(), {"Authorization": "Bearer "})[0] == 403
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_link_matching_uses_exact_unique_addresses():
+    db = fresh_db()
+    identity.import_observations(db, {"network": "lan", "source": "Router", "csv":
+        "mac,ip\n020000000001,192.0.2.1\n020000000002,192.0.2.2\n020000000003,192.0.2.3\n020000000004,192.0.2.4\n"})
+    nas = register.put(db, {"name": "NAS", "mac": "02-00-00-00-00-01, 02:00:00:00:00:02"})
+    register.put(db, {"name": "A", "mac": "02:00:00:00:00:03"})
+    register.put(db, {"name": "B", "mac": "02:00:00:00:00:03"})
+    register.put(db, {"name": "C", "ip": "192.0.2.4"})
+    assert identity.link_matching(db) == {"linked": 2}
+    linked = {d["mac"][-1]: d["asset_id"] for d in identity.observed_devices(db)}
+    # Two owners, or only the same IP, must NOT link.
+    assert linked == {"1": nas["id"], "2": nas["id"], "3": None, "4": None}
 
 
 def main() -> int:
