@@ -447,6 +447,77 @@ def read_app(app: App, url: str, titles: dict[str, str]) -> dict[str, Any]:
             "cwa": read_cwa, "plex": read_plex}[app.kind](app, url)
 
 
+# What is playing now, and what comes out soon -------------------------------------
+
+def read_playing(app: App, url: str) -> list[dict[str, Any]]:
+    """What people are watching or listening to in Plex."""
+    answer = _obj(_obj(fetch_json(app, url, "/status/sessions")).get("MediaContainer"))
+    playing = []
+    for item in (i for i in answer.get("Metadata") or [] if isinstance(i, dict)):
+        title = _text(item.get("title")) or "Unknown"
+        if item.get("type") == "episode":
+            title = f"{_text(item.get('grandparentTitle'))} S{int(_num(item.get('parentIndex'))):02}E{int(_num(item.get('index'))):02}"
+        elif item.get("type") == "track":
+            title = f"{_text(item.get('grandparentTitle'))} - {title}"
+        elif item.get("type") == "movie" and item.get("year"):
+            title += f" ({int(_num(item['year']))})"
+        length, player = _num(item.get("duration")), _obj(item.get("Player"))
+        playing.append({
+            "title": title, "user": _text(_obj(item.get("User")).get("title"), 60),
+            "player": _text(player.get("title") or player.get("product"), 60),
+            "state": "paused" if player.get("state") == "paused" else "playing",
+            "percent": min(100, round(100 * _num(item.get("viewOffset")) / length)) if length > 0 else None,
+            "converting": _obj(item.get("TranscodeSession")).get("videoDecision") == "transcode",
+        })
+    return playing
+
+
+CALENDAR_DAYS = (-93, 124)  # two whole months back and three ahead
+MOVIE_DATES = (("inCinemas", "In cinemas"), ("digitalRelease", "Digital release"), ("physicalRelease", "On disc"))
+
+
+def read_calendar(app: App, url: str, now: datetime) -> list[dict[str, Any]]:
+    """Release dates. "at" is a moment for a show on TV, and "day" a date for everything else."""
+    first, last = (now + timedelta(days=d) for d in CALENDAR_DAYS)
+    version, extra = {"radarr": ("v3", {}), "sonarr": ("v3", {"includeSeries": "true"}),
+                      "lidarr": ("v1", {"includeArtist": "true"})}[app.kind]
+    rows = _records(fetch_json(app, url, f"/api/{version}/calendar", {
+        "start": first.date().isoformat(), "end": last.date().isoformat(), "unmonitored": "false"} | extra))
+    events = []
+    for row in rows:
+        if app.kind == "sonarr":
+            at = _when(row.get("airDateUtc"))
+            name = _text(_obj(row.get("series")).get("title")) or "Unknown show"
+            number = f"S{int(_num(row.get('seasonNumber'))):02}E{int(_num(row.get('episodeNumber'))):02}"
+            if at:
+                events.append({"app": app.kind, "at": at, "title": name, "note": f"{number} {_text(row.get('title'))}".strip(),
+                               "have": row.get("hasFile") is True})
+        elif app.kind == "lidarr":
+            artist = _text(_obj(row.get("artist")).get("artistName"))
+            events.append({"app": app.kind, "day": _when(row.get("releaseDate"))[:10], "title": artist or "Unknown artist",
+                           "note": _text(row.get("title")), "have": _num(_obj(row.get("statistics")).get("percentOfTracks")) >= 100})
+        else:
+            title = _text(row.get("title")) + (f" ({int(_num(row['year']))})" if row.get("year") else "")
+            for key, note in MOVIE_DATES:
+                events.append({"app": app.kind, "day": _when(row.get(key))[:10], "title": title, "note": note,
+                               "have": row.get("hasFile") is True})
+    start, end = first.date().isoformat(), last.date().isoformat()
+    return [e for e in events if "at" in e or start <= e["day"] <= end]
+
+
+def calendar(apps: list[App], containers: list[dict[str, Any]], before: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
+    """Release dates from every manager. One that does not answer keeps what it said before."""
+    now = now or datetime.now(timezone.utc)
+    events = []
+    for app in (a for a in apps if a.kind in ARRS):
+        try:
+            events += read_calendar(app, find_url(app, containers), now)
+        except AppError:
+            events += [e for e in before.get("events", []) if e["app"] == app.kind]
+    events.sort(key=lambda e: (e.get("at") or e["day"], e["title"], e["note"]))
+    return {"at": now.isoformat(timespec="seconds"), "events": events[:5000]}
+
+
 # Joining it all -----------------------------------------------------------------
 
 def _join(results: dict[str, dict[str, Any]], now: datetime) -> list[dict[str, Any]]:

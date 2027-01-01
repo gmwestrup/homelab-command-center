@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import urlsplit
 
 from . import network
 from .alerts import is_late
+from .apps import app_links
 from .collector import collector_is_running
 from .db import Database
 
@@ -23,35 +23,6 @@ AREAS = {
     "backup": ("Backup", "/status", "problem"),
     "warranty": ("Warranty", "/inventory", "check"),
 }
-
-
-# Ports that no browser can open: databases, file sharing, remote access and messaging.
-NOT_WEB = {21, 22, 23, 25, 53, 139, 445, 554, 1433, 1883, 2049, 3306, 3389, 5432, 5433, 5672, 5900, 6379, 8883, 9042, 11211, 27017}
-
-
-def app_links(db: Database, meta: dict[str, str]) -> list[dict[str, Any]]:
-    """Everything with a web page: the services, then connected media apps that are not among them."""
-    chosen_away = set(json.loads(meta.get("home_hidden_apps") or "[]"))
-    found: dict[str, dict[str, Any]] = {}
-
-    def add(name: str, target: str, status: str) -> None:
-        url = target if "://" in target else f"http://{target}"
-        parts = urlsplit(url)
-        port = parts.port or (443 if parts.scheme == "https" else 80)
-        place = f"{parts.hostname}:{port}"
-        taken = place in found or any(a["name"].lower() == name.lower() for a in found.values())
-        if port not in NOT_WEB and not taken:
-            found[place] = {"name": name, "url": url, "status": status, "hidden": name in chosen_away}
-
-    for service in db.service_overview("9999", 1):
-        add(service["name"], service["target"], service["status"])
-    for app in json.loads(meta.get("media") or "{}").get("apps", {}).values():
-        add(app["label"], app["url"], "down" if app["error"] else "up")
-    return sorted(found.values(), key=lambda a: a["name"].lower())
-
-
-def choose_apps(db: Database, hidden: list[str]) -> None:
-    db.set_meta("home_hidden_apps", json.dumps(sorted(set(hidden))))
 
 
 def _seconds(start: str, end: str) -> float:
@@ -138,6 +109,15 @@ def attention(db: Database, meta: dict[str, str], view: dict[str, Any], now: dat
     return sorted(items, key=lambda i: i["level"] != "problem")
 
 
+def coming_up(meta: dict[str, str], now: datetime) -> list[dict[str, Any]] | None:
+    """Releases around the next week. The browser knows its own time zone, so it picks the exact days."""
+    data = json.loads(meta.get("calendar") or "null")
+    if data is None:
+        return None
+    first, last = ((now + timedelta(days=d)).date().isoformat() for d in (-1, 8))
+    return [e for e in data["events"] if first <= (e.get("at") or e["day"])[:10] <= last][:400]
+
+
 def overview(db: Database, oui_table: dict[str, str] | None = None, now: datetime | None = None) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     meta = db.all_meta()
@@ -169,5 +149,7 @@ def overview(db: Database, oui_table: dict[str, str] | None = None, now: datetim
             "speed": downloads["speed"],
             "recent": [{"title": r["title"], "at": r["at"]} for r in downloads["recent"] if r["step"] == "added"][:5],
         } if downloads else None,
+        "playing": json.loads(meta.get("playing") or "null"),
+        "coming": coming_up(meta, now),
         "reliability": reliability(db, now),
     }

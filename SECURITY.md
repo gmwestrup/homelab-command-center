@@ -8,6 +8,7 @@
 - It looks for watched devices at the addresses you recorded: one empty packet each, then a connection attempt to a few common ports if there is no answer. Nothing is sent over the connection.
 - With `CC_SCAN_SWEEP=1`, it sends one empty packet to every address in `CC_SCAN_NETWORKS`, every few minutes. Without it, a scan sends nothing.
 - It reads from the media apps you give it a key for, and sends them nothing but questions. Redirects are not followed, so a key cannot be passed on to another address.
+- It opens the page of each service to find its icon. It sends no password or key with that, and asks only the same machine, never another one or the internet.
 - It never changes a device, a network setting or a container.
 
 ## Risks and how to reduce them
@@ -17,7 +18,7 @@
 - **Docker socket.** Mounting `/var/run/docker.sock` gives the container control over the Docker daemon, which is effectively root on the host. A read-only mount does not change that, because the Docker API accepts write requests. Enable it only if you accept that. For less exposure, use a Docker socket proxy that allows only the read calls this tool needs.
 - **Mounting `/` at `/host`.** This is optional and read-only. Command Center uses it only to find volumes and ask for their size. It runs as an ordinary user, but any file that every user may read could be read through it. To avoid that, mount one folder from each volume instead, for example `/volume1/some-folder:/host/volume1:ro`.
 - **Agent token.** `CC_AGENT_TOKEN` allows only sending health reports. It cannot read or change anything else. It travels unencrypted over plain HTTP, like the password, so do not use the same text for both.
-- **Keys of other apps.** `CC_RADARR_KEY` and the others usually allow full control of that app, even though Command Center only reads. They stay in the collector's settings. They are not stored in the database, shown on a page or printed in the log. Anyone who can see the settings of your containers can read them. Titles of what you download are stored in the database and appear in alerts.
+- **Keys of other apps.** `CC_RADARR_KEY` and the others usually allow full control of that app, even though Command Center only reads. They stay in the collector's settings. They are not stored in the database, shown on a page or printed in the log. Anyone who can see the settings of your containers can read them. Titles of what you download are stored in the database and appear in alerts. Who is watching what in Plex is shown on the Home page to anyone who can sign in, and only the latest answer is stored.
 - **Alerts.** Alerts contain service and container names. On a public service such as ntfy.sh, anyone who knows the topic name can read them, so choose a long random one or run your own.
 - **Backups.** They hold everything in the database, including addresses and serial numbers, and are not encrypted. Anyone who can sign in can download one.
 - **Data.** The database holds asset details, serial numbers and device addresses. Keep `data/` out of Git, and out of backups you share.

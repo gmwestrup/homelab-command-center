@@ -32,13 +32,19 @@
 - Alerts when a new device joins
 - Daily backups, and a button to download one
 
-## 0.7.0 (this release)
+## 0.7.0
 - Home page with everything that needs attention, and buttons for your apps
 - History of when each service and device dropped out
 - Public address ranges are refused
 
+## 0.8.0 (this release)
+- App icons, and your own order and groups
+- Calendar of movie, show and music releases
+- What is playing in Plex
+
 ## Later
-- Your own order and icons for the apps on the Home page
+- Indexer status from Prowlarr, and photo counts from Immich
+- Weather and a clock
 - QR labels for assets
 - Certificate expiry dates
 - Read-only adapters for routers and switches that offer a supported API, verified per model

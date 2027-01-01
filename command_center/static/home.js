@@ -28,10 +28,7 @@ function size(bytes) {
 
 async function hide(key, days) {
   try {
-    const response = await fetch('/api/alerts/hide', {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({key, days})});
-    const result = await response.json();
-    if (!response.ok) throw Error(result.error || 'Request failed');
+    await post('/api/alerts/hide', {key, days});
     $('message').textContent = '';
     await load();
   } catch (error) {
@@ -72,8 +69,9 @@ function line(title, note, onclick) {
 
 const none = text => el('p', text, 'muted home-none');
 
-let editing = false;
 let latest = null;
+let editing = null; // while editing: the apps in their new order
+let shownApps = '';
 
 // The apps on Command Center's own machine are reached under the name used for this page.
 function browserUrl(text) {
@@ -82,54 +80,221 @@ function browserUrl(text) {
   return url.href;
 }
 
-function appTile(app) {
+async function post(url, data) {
+  const response = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error || 'Request failed');
+  return result;
+}
+
+function letterMark(app) {
   const color = [...app.name].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)) % 360, 7);
-  const tile = el(editing ? 'button' : 'a', null, `app-tile${editing && app.hidden ? ' off' : ''}`);
   const mark = el('span', app.name.trim()[0].toUpperCase(), 'app-mark');
   mark.style.background = `hsl(${color} 45% 32%)`;
+  return mark;
+}
+
+function appMark(app) {
+  if (!app.icon) return letterMark(app);
+  const picture = el('img', null, 'app-mark');
+  picture.alt = '';
+  picture.draggable = false;
+  picture.onerror = () => picture.replaceWith(letterMark(app));
+  picture.src = `/api/apps/icon?name=${encodeURIComponent(app.name)}&v=${app.icon}`;
+  return picture;
+}
+
+let dragged = null;
+function appTile(app) {
+  const tile = el(editing ? 'button' : 'a', null, `app-tile${editing && app.hidden ? ' off' : ''}`);
   const state = {up: 'up', down: 'down'}[app.status] || 'waiting';
-  const dot = el('span', null, `app-dot ${state}`);
-  tile.append(mark, el('span', app.name, 'app-name'), dot);
+  tile.append(appMark(app), el('span', app.name, 'app-name'), el('span', null, `app-dot ${state}`));
   tile.title = `${app.name}: ${{up: 'up', down: 'down', waiting: 'not checked yet'}[state]}`;
-  if (editing) {
-    tile.type = 'button';
-    tile.setAttribute('aria-pressed', String(!app.hidden));
-    tile.onclick = () => { app.hidden = !app.hidden; renderApps(latest); };
-  } else {
+  if (!editing) {
     tile.href = browserUrl(app.url);
     tile.target = '_blank';
     tile.rel = 'noopener noreferrer';
+    return tile;
   }
+  tile.type = 'button';
+  tile.draggable = true;
+  tile.onclick = () => openApp(app);
+  tile.ondragstart = event => { dragged = app; event.dataTransfer.setData('text/plain', app.name); event.dataTransfer.effectAllowed = 'move'; };
+  tile.ondragend = () => { dragged = null; };
+  tile.ondragover = event => { if (dragged && dragged !== app) { event.preventDefault(); tile.classList.add('target'); } };
+  tile.ondragleave = () => tile.classList.remove('target');
+  tile.ondrop = event => {
+    event.preventDefault();
+    if (!dragged || dragged === app) return;
+    const from = editing.indexOf(dragged), to = editing.indexOf(app);
+    editing.splice(from, 1);
+    // Dropped on a later app it goes after it, and on an earlier one before it.
+    editing.splice(editing.indexOf(app) + (from < to ? 1 : 0), 0, dragged);
+    dragged.group = app.group;
+    renderApps();
+  };
   return tile;
 }
 
-function renderApps(data) {
-  $('apps').hidden = !data.apps.length;
-  $('apps-help').hidden = !editing;
-  $('edit-apps').textContent = editing ? 'Done' : 'Edit';
-  const shown = data.apps.filter(app => editing || !app.hidden);
-  $('app-tiles').replaceChildren(...(shown.length ? shown.map(appTile) : [none('All apps are hidden. Choose Edit to show some.')]));
+// Groups appear in the order of their first app. Apps without a group come first.
+function groupsOf(apps) {
+  const groups = new Map([['', []]]);
+  for (const app of apps) groups.set(app.group, [...(groups.get(app.group) || []), app]);
+  return [...groups].filter(([, members]) => members.length);
+}
+
+function renderApps() {
+  const all = editing || latest.apps;
+  $('apps').hidden = !all.length;
+  $('apps-help').hidden = $('cancel-apps').hidden = !editing;
+  $('edit-apps').textContent = editing ? 'Save' : 'Edit';
+  const key = JSON.stringify([!!editing, all]);
+  if (key === shownApps) return; // nothing changed, so keep the pictures where they are
+  shownApps = key;
+  const shown = all.filter(app => editing || !app.hidden);
+  $('app-tiles').replaceChildren(...(shown.length ? groupsOf(shown).flatMap(([group, members]) => {
+    const tiles = el('div', null, 'app-tiles');
+    tiles.append(...members.map(appTile));
+    return group ? [el('h3', group, 'app-group'), tiles] : [tiles];
+  }) : [none('All apps are hidden. Choose Edit to show some.')]));
 }
 
 $('edit-apps').onclick = async () => {
-  if (editing) {
-    const hidden = latest.apps.filter(app => app.hidden).map(app => app.name);
-    try {
-      const response = await fetch('/api/home/apps', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({hidden})});
-      if (!response.ok) throw Error((await response.json()).error || 'Request failed');
-    } catch (error) {
-      $('notice').textContent = `Could not save the apps: ${error.message}`;
-      $('notice').hidden = false;
-      return;
-    }
+  if (!editing) {
+    editing = latest.apps.map(app => ({...app}));
+    return renderApps();
   }
-  editing = !editing;
-  renderApps(latest);
+  try {
+    const order = groupsOf(editing).flatMap(([, members]) => members);
+    await post('/api/home/apps', {apps: order.map(({name, hidden, group}) => ({name, hidden, group}))});
+    editing = null;
+    latest.apps = order;
+    renderApps();
+  } catch (error) {
+    $('notice').textContent = `Could not save the apps: ${error.message}`;
+    $('notice').hidden = false;
+  }
+};
+$('cancel-apps').onclick = () => { editing = null; renderApps(); load(); };
+
+// One app, while editing.
+let chosen = null;
+function neighbors() {
+  const members = editing.filter(app => app.group === chosen.group);
+  const place = members.indexOf(chosen);
+  return [members[place - 1], members[place + 1]];
+}
+
+function openApp(app) {
+  chosen = app;
+  $('app-dialog-title').textContent = app.name;
+  $('app-shown').checked = !app.hidden;
+  $('app-group').value = app.group;
+  const groups = new Set(editing.map(other => other.group).filter(Boolean));
+  $('app-groups').replaceChildren(...[...groups].map(group => { const option = el('option'); option.value = group; return option; }));
+  $('app-own-icon').hidden = !app.own_icon;
+  $('app-error').textContent = '';
+  const [before, after] = neighbors();
+  $('app-earlier').disabled = !before;
+  $('app-later').disabled = !after;
+  if (!$('app-dialog').open) $('app-dialog').showModal();
+}
+
+function move(step) {
+  const other = neighbors()[step < 0 ? 0 : 1];
+  if (!other) return;
+  const from = editing.indexOf(chosen), to = editing.indexOf(other);
+  [editing[from], editing[to]] = [editing[to], editing[from]];
+  renderApps();
+  openApp(chosen);
+}
+$('app-earlier').onclick = () => move(-1);
+$('app-later').onclick = () => move(1);
+$('app-close').onclick = () => $('app-dialog').close();
+$('app-shown').onchange = () => { chosen.hidden = !$('app-shown').checked; renderApps(); };
+$('app-group').onchange = () => { chosen.group = $('app-group').value.trim().replace(/\s+/g, ' '); renderApps(); openApp(chosen); };
+
+function readPicture(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(',')[1] || '');
+    reader.onerror = () => reject(Error('The picture could not be read'));
+    reader.readAsDataURL(file);
+  });
+}
+
+// Pictures are saved right away, so Cancel does not undo them.
+function setPicture(app, icon, own) {
+  for (const row of [app, latest.apps.find(other => other.name === app.name)]) if (row) { row.icon = icon; row.own_icon = own; }
+  renderApps();
+  openApp(app);
+}
+$('app-choose').onclick = () => $('app-picture').click();
+$('app-picture').onchange = async () => {
+  const file = $('app-picture').files[0];
+  $('app-picture').value = '';
+  if (!file) return;
+  try {
+    if (file.size > 400_000) throw Error('Choose a picture smaller than 400 KB');
+    setPicture(chosen, (await post('/api/apps/icon', {name: chosen.name, data: await readPicture(file)})).icon, true);
+  } catch (error) {
+    $('app-error').textContent = error.message;
+  }
+};
+$('app-own-icon').onclick = async () => {
+  try {
+    await post('/api/apps/icon', {name: chosen.name, remove: true});
+    setPicture(chosen, '', false);
+    $('app-error').textContent = 'The app is asked for its picture. It appears here within a minute.';
+  } catch (error) {
+    $('app-error').textContent = error.message;
+  }
 };
 
+const appNames = {radarr: 'Movie', sonarr: 'TV', lidarr: 'Music'};
+function renderComing(events) {
+  $('coming').hidden = !events;
+  if (!events) return;
+  const dayKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  const days = new Map();
+  for (let i = 0; i < 7; i++) { const date = new Date(); date.setDate(date.getDate() + i); days.set(dayKey(date), {date, i, events: []}); }
+  for (const event of events) days.get(event.day || dayKey(new Date(event.at)))?.events.push(event);
+  const rows = [];
+  let left = 8;
+  for (const {date, i, events: list} of days.values()) {
+    if (!list.length || !left) continue;
+    rows.push(el('h3', i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : date.toLocaleDateString([], {weekday: 'long', month: 'short', day: 'numeric'})));
+    for (const event of list.slice(0, left)) {
+      const row = line(event.title, event.note);
+      row.prepend(el('span', appNames[event.app], `kind ${event.app}`));
+      if (event.have) row.append(el('span', '✓', 'have'));
+      rows.push(row);
+    }
+    left -= Math.min(left, list.length);
+  }
+  const count = [...days.values()].reduce((sum, day) => sum + day.events.length, 0);
+  if (count > 8) { const more = el('a', `${count - 8} more this week`, 'sub'); more.href = '/calendar'; rows.push(more); }
+  $('coming-rows').replaceChildren(...(rows.length ? rows : [none('Nothing comes out in the next 7 days.')]));
+}
+
+function renderPlaying(playing) {
+  $('playing').hidden = !playing;
+  if (!playing) return;
+  const old = Date.now() - new Date(playing.at) > 180_000;
+  $('playing-rows').replaceChildren(...(old ? [none('Checking…')] : playing.error ? [none(`Plex: ${playing.error}`)]
+    : !playing.items.length ? [none('Nothing is playing in Plex.')] : playing.items.map(item => {
+      const box = el('div', null, 'home-host');
+      box.append(line(item.title, item.user));
+      if (item.percent != null) { const bar = el('div', null, 'meter'); const fill = el('span'); fill.style.width = `${item.percent}%`; bar.append(fill); box.append(bar); }
+      box.append(el('div', [item.state === 'paused' ? 'Paused' : 'Playing', item.player && `on ${item.player}`, item.converting && 'converting the video'].filter(Boolean).join(' · '), 'sub'));
+      return box;
+    })));
+}
+
 function render(data) {
-  if (!editing) { latest = data; renderApps(data); }
+  if (!editing) { latest = data; renderApps(); }
+  renderComing(data.coming);
+  renderPlaying(data.playing);
   const open = data.items.filter(item => !item.hidden);
   const hidden = data.items.filter(item => item.hidden);
   const problems = open.filter(item => item.level === 'problem').length;
@@ -204,5 +369,13 @@ async function load() {
   }
 }
 
-load();
-setInterval(() => { if (!document.hidden) load(); }, 30000);
+// The collector asks Plex within seconds, and the next look shows the answer.
+async function refresh() {
+  if (document.hidden) return;
+  await load();
+  if (!latest?.playing) return;
+  try { await post('/api/playing/refresh', {}); } catch { return; }
+  setTimeout(load, 5000);
+}
+refresh();
+setInterval(refresh, 30000);

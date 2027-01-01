@@ -7,6 +7,20 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-31
+
+### Added
+- The app buttons on the Home page show each app's own icon. You can also choose a picture yourself.
+- Your own order and groups for the apps: choose **Edit**, then drag an app, or choose it to set its group.
+- Calendar page with release dates of movies, shows and music, from Radarr, Sonarr and Lidarr. The Home page shows the next 7 days.
+- **Playing now** on the Home page shows who is watching what in Plex.
+
+### Changed
+- The Plex button opens Plex's own page, not its address without `/web`.
+
+### Fixed
+- Two tests for outages failed now and then on a slow machine, which stopped the release of 0.7.0.
+
 ## [0.7.0] - 2026-12-31
 
 ### Added
@@ -124,7 +138,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 - Login uses HTTP Basic over plain HTTP. Use HTTPS in front of it on untrusted networks.
 - The Windows program is not code-signed, so Windows may warn about it the first time.
 
-[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.4.0...v0.5.0

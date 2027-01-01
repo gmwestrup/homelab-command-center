@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 
 from command_center import __version__, identity, register  # noqa: E402
 from command_center.app import AppConfig, create_server  # noqa: E402
-from command_center import backup, health, home, media, network  # noqa: E402
+from command_center import apps, backup, health, home, media, network  # noqa: E402
 from command_center.alerts import host_problems, make_alerter, update_device_alerts, update_host_alerts, update_container_alerts, update_service_alerts, deliver  # noqa: E402
 from command_center.collector import Collector, collector_is_running, run_checks, run_device_checks  # noqa: E402
 from command_center.containers import describe, parse_docker_ps, published_ports  # noqa: E402
@@ -1080,16 +1081,18 @@ def _at(minutes_ago):
 
 
 def test_outages_are_counted_and_hiccups_are_not():
+    start = _later(0)  # one clock reading for the whole test, because a slow machine may need seconds
+    at = lambda ago: (start - timedelta(minutes=ago)).isoformat(timespec="seconds")
     db = fresh_db()
     db.add_service("Web", "127.0.0.1:1")
     for ago, status in ((600, "up"), (500, "down"), (490, "up"), (400, "down"), (390, "down"), (380, "down"), (340, "up"), (60, "down"), (50, "down")):
-        db.record_service_check("Web", status, "test", _at(ago))
-    data = home.history(db, "Web")
+        db.record_service_check("Web", status, "test", at(ago))
+    data = home.history(db, "Web", start)
     # The single failure at 500 minutes is a hiccup, NOT an outage. An outage starts at its first failure.
-    assert [(o["started_at"], o["ended_at"]) for o in data["outages"]] == [(_at(60), None), (_at(400), _at(340))]
-    assert data["since"] == _at(600) and data["uptime"]["7"] == 80.0  # 120 of 600 minutes down
-    assert home.reliability(db, _later(0))["worst"][0] == {"name": "Web", "label": "Web", "count": 2, "uptime": 80.0}
-    assert home.uptime([{"started_at": _at(2), "ended_at": _at(1)}], _at(60 * 24 * 7), _later(0), 7) == 99.9
+    assert [(o["started_at"], o["ended_at"]) for o in data["outages"]] == [(at(60), None), (at(400), at(340))]
+    assert data["since"] == at(600) and data["uptime"]["7"] == 80.0  # 120 of 600 minutes down
+    assert home.reliability(db, start)["worst"][0] == {"name": "Web", "label": "Web", "count": 2, "uptime": 80.0}
+    assert home.uptime([{"started_at": at(2), "ended_at": at(1)}], at(60 * 24 * 7), start, 7) == 99.9
     try:
         home.history(db, "asset:nope")
         raise AssertionError("history of something unknown")
@@ -1100,10 +1103,12 @@ def test_outages_are_counted_and_hiccups_are_not():
 
 
 def test_outages_are_worked_out_when_upgrading():
+    start = _later(0)  # one clock reading for the whole test, because a slow machine may need seconds
+    at = lambda ago: (start - timedelta(minutes=ago)).isoformat(timespec="seconds")
     db = fresh_db()
     db.add_service("Web", "127.0.0.1:1")
     for ago, status in ((40, "up"), (30, "down"), (20, "down"), (10, "up")):
-        db.record_service_check("Web", status, "test", _at(ago))
+        db.record_service_check("Web", status, "test", at(ago))
     with db.connect() as conn:  # as an older version left it
         conn.execute("DROP TABLE outages")
         conn.execute("DROP TABLE checked_since")
@@ -1113,7 +1118,7 @@ def test_outages_are_worked_out_when_upgrading():
         conn.execute("INSERT INTO alert_state (key, message) VALUES ('service:Web', 'old')")
     for _ in range(2):  # and only once
         db = Database(db.path)
-        assert [(o["started_at"], o["ended_at"]) for o in db.outages("2000")] == [(_at(30), _at(10))]
+        assert [(o["started_at"], o["ended_at"]) for o in db.outages("2000")] == [(at(30), at(10))]
     assert db.open_alerts()["service:Web"]["hidden_until"] == ""
 
 
@@ -1162,14 +1167,171 @@ def test_home_apps():
                                               "sonarr": {"label": "Sonarr", "url": "http://127.0.0.1:8080", "error": ""}}, "items": [], "recent": [], "speed": 0}))
     server = _serve(AppConfig(db=db))
     try:
-        apps = lambda: {a["name"]: a for a in json.loads(_request(server, "GET", "/api/home")[1])["apps"]}
+        shown = lambda: {a["name"]: a for a in json.loads(_request(server, "GET", "/api/home")[1])["apps"]}
         # A database has no page, and Sonarr here is the same address as Web: NOT listed.
-        assert list(apps()) == ["Path", "Radarr", "Secure", "Web"]
-        assert apps()["Web"]["status"] == "down" and apps()["Web"]["url"] == "http://127.0.0.1:8080"
-        assert _request(server, "POST", "/api/home/apps", {"hidden": ["Web"]})[0] == 200
-        assert [n for n, a in apps().items() if a["hidden"]] == ["Web"]
-        assert _request(server, "POST", "/api/home/apps", {"hidden": "Web"})[0] == 400
+        assert list(shown()) == ["Path", "Radarr", "Secure", "Web"]
+        assert shown()["Web"]["status"] == "down" and shown()["Web"]["url"] == "http://127.0.0.1:8080"
+        db.set_meta("home_hidden_apps", json.dumps(["Web"]))  # as version 0.7.0 kept it
+        assert [n for n, a in shown().items() if a["hidden"]] == ["Web"]
+        rows = [{"name": "Web", "hidden": False, "group": " My  tools "}, {"name": "Secure", "hidden": True, "group": ""}]
+        assert _request(server, "POST", "/api/home/apps", {"apps": rows})[0] == 200
+        # Chosen order first. The others follow by name, and none of them goes missing.
+        assert list(shown()) == ["Web", "Secure", "Path", "Radarr"]
+        assert shown()["Web"]["group"] == "My tools" and [n for n, a in shown().items() if a["hidden"]] == ["Secure"]
+        for bad in ("Web", [{"name": 5}], [{"name": "Web"}, {"name": "Web"}], [{"name": "Web", "group": "x" * 41}]):
+            assert _request(server, "POST", "/api/home/apps", {"apps": bad})[0] == 400, bad
     finally:
+        server.shutdown()
+        server.server_close()
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 50
+SVG = b'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+
+
+def _pages(pages):
+    """A small web server. pages: {path: (status, contents or the address to go to)}"""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            status, body = pages.get(self.path, (200, b"<html>every unknown page is the app</html>"))
+            self.send_response(status)
+            if status == 302:
+                self.send_header("Location", body)
+                body = b""
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    asked = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.asked, server.address = asked, f"http://127.0.0.1:{server.server_port}"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def test_app_pictures_come_from_the_app_itself():
+    other = _pages({"/x.png": (200, PNG)})
+    elsewhere = other.address.replace("127.0.0.1", "localhost")  # another host name is another machine
+    page = (f'<base href="/ui/"><link rel="icon" href="{elsewhere}/x.png" sizes="512x512"><link rel="shortcut icon" href="small.png" sizes="16x16">'
+            '<link rel="apple-touch-icon" href="touch.png">').encode()
+    server = _pages({"/": (302, "/login"), "/login": (401, page), "/ui/touch.png": (200, PNG + b"touch"), "/ui/small.png": (200, PNG)})
+    try:
+        # It follows the app to its login page, takes the larger picture, and asks nobody else.
+        assert apps.find_icon(server.address) == ("image/png", PNG + b"touch") and other.asked == []
+        bare = _pages({"/favicon.ico": (200, b"\x00\x00\x01\x00rest")})
+        assert apps.find_icon(bare.address + "/some/page")[0] == "image/x-icon"
+        none = _pages({"/": (302, elsewhere + "/")})
+        assert apps.find_icon(none.address) is None and other.asked == []
+        for extra in (bare, none):
+            extra.shutdown()
+            extra.server_close()
+    finally:
+        for each in (server, other):
+            each.shutdown()
+            each.server_close()
+    assert apps.picture_type(SVG) == "image/svg+xml"
+    for text in (b"<html><body><svg></svg>", b"", b"GIF", b"MZ\x00<svg"):
+        assert apps.picture_type(text) == "", text
+
+
+def test_app_pictures_are_kept_and_can_be_replaced():
+    import base64
+
+    db = fresh_db()
+    for name in ("Web", "Other"):
+        db.add_service(name, f"127.0.0.1:{8080 + len(name)}")
+        db.record_service_check(name, "up", "test", utcnow())
+    asked = []
+
+    def find(url):
+        asked.append(url)
+        return ("image/svg+xml", SVG) if answers else None
+
+    answers = True
+    assert apps.update_icons(db, find=find) == 2 and apps.update_icons(db, find=find) == 0  # not every time
+    answers = False
+    assert apps.update_icons(db, _later(60 * 24 * 8), find) == 2
+    icons = lambda: {a["name"]: a for a in apps.app_links(db)}
+    assert icons()["Web"]["icon"]  # an app without an answer keeps the picture it had
+    server = _serve(AppConfig(db=db))
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        conn.request("GET", "/api/apps/icon?name=Web")
+        response = conn.getresponse()
+        headers = dict(response.getheaders())
+        assert response.status == 200 and response.read() == SVG
+        conn.close()
+        # The drawing holds a script. Opened by itself, it must NOT run.
+        policy = headers["Content-Security-Policy"]
+        assert "sandbox" in policy and "default-src 'none'" in policy and "script-src" not in policy
+        assert headers["X-Content-Type-Options"] == "nosniff" and headers["Content-Type"] == "image/svg+xml"
+        post = lambda data: _request(server, "POST", "/api/apps/icon", data)[0]
+        text = lambda data: base64.b64encode(data).decode()
+        assert post({"name": "Web", "data": text(PNG)}) == 200 and icons()["Web"]["own_icon"]
+        answers = True
+        apps.update_icons(db, _later(60 * 24 * 30), find)
+        assert db.icon("Web") == ("image/png", PNG)  # one chosen by hand is never replaced
+        assert post({"name": "Web", "data": text(b"<html>")}) == 400 and post({"name": "Web", "data": "%"}) == 400
+        assert post({"name": "Web", "data": text(PNG + b"0" * apps.MAX_ICON)}) == 400
+        assert post({"name": "None", "data": text(PNG)}) == 404
+        assert post({"name": "Web", "remove": True}) == 200 and not icons()["Web"]["icon"]
+        assert _request(server, "GET", "/api/apps/icon?name=Web")[0] == 404 and db.take_meta("request_icons")
+    finally:
+        server.shutdown()
+        server.server_close()
+    db.remove_service("Other")
+    apps.update_icons(db, find=find)
+    assert set(db.icon_sources()) == {"Web"}
+
+
+def test_calendar_and_what_is_playing():
+    import fake_apps
+
+    db = fresh_db()
+    fake = fake_apps.FakeApps()
+    server = _serve(AppConfig(db=db))
+    get = lambda path: json.loads(_request(server, "GET", path)[1])
+    try:
+        assert get("/api/calendar") is None and get("/api/home")["coming"] is None and get("/api/home")["playing"] is None
+        env = {"CC_PLEX_KEY": fake_apps.KEY, "CC_PLEX_URL": fake.urls["plex"]}
+        for kind in media.ARRS:
+            env |= {f"CC_{kind.upper()}_KEY": fake_apps.KEY, f"CC_{kind.upper()}_URL": fake.urls[kind]}
+        collector = Collector(db=db, apps=media.load_apps(env))
+        collector._calendar()
+        collector._playing()
+        events = get("/api/calendar")["events"]
+        # The cinema date is long gone, so the movie is listed twice, NOT three times.
+        assert sorted((e["app"], e["note"]) for e in events) == [
+            ("lidarr", "More Songs"), ("radarr", "Digital release"), ("radarr", "On disc"),
+            ("sonarr", "S02E01 Part 1"), ("sonarr", "S02E02 Part 2"), ("sonarr", "S02E08 Part 8")]
+        assert all(("at" in e) == (e["app"] == "sonarr") for e in events)  # only TV has a time of day
+        assert [e["have"] for e in events if e["app"] == "sonarr"] == [True, False, False]
+        assert "On disc" not in {e["note"] for e in get("/api/home")["coming"]}  # that is 40 days away
+        playing = get("/api/home")["playing"]
+        assert [(p["title"], p["user"], p["player"], p["state"], p["percent"], p["converting"]) for p in playing["items"]] == [
+            ("Example Show S02E01", "Sam", "Living room", "playing", 25, True), ("Morning Tide (2031)", "Alex", "Plex Web", "paused", 90, False)]
+        asked = len(fake.requests)
+        collector._calendar()
+        assert len(fake.requests) == asked  # not again so soon
+        # One that does not answer keeps its dates, and the others go on.
+        fake.answers["radarr"]["calendar"] = (302, "/elsewhere")
+        fake.answers["sonarr"]["calendar"] = []
+        fake.answers["plex"]["/status/sessions"] = (302, "/elsewhere")
+        collector._calendar_at = 0
+        collector._calendar()
+        collector._playing()
+        assert {e["app"] for e in get("/api/calendar")["events"]} == {"radarr", "lidarr"}
+        assert get("/api/home")["playing"]["error"] and fake_apps.KEY not in json.dumps(db.all_meta())
+        assert _request(server, "POST", "/api/playing/refresh", {})[0] == 202 and db.take_meta("request_playing")
+        assert _request(server, "GET", "/calendar")[0] == 200 and _request(server, "GET", "/calendar.js")[0] == 200
+    finally:
+        fake.close()
         server.shutdown()
         server.server_close()
 

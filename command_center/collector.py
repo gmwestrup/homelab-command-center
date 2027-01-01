@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import identity, media, network
+from . import apps, identity, media, network
 from .alerts import (
     Alerter,
     deliver,
@@ -119,6 +119,8 @@ class Collector:
     backup_dir: Path | None = None
     backup_keep: int = 14
     _media_at: float = 0.0
+    _playing_at: float = 0.0
+    _calendar_at: float = 0.0
 
     def _containers(self) -> None:
         try:
@@ -170,6 +172,29 @@ class Collector:
             if app["error"]:
                 print(f"{app['label']}: {app['error']}", file=sys.stderr, flush=True)
 
+    def _calendar(self) -> None:
+        """Release dates change slowly, so they are read twice an hour."""
+        if not any(a.kind in media.ARRS for a in self.apps):
+            self.db.take_meta("calendar")
+            return
+        if self._calendar_at and time.monotonic() - self._calendar_at < 1800:
+            return
+        before = json.loads(self.db.all_meta().get("calendar") or "{}")
+        self.db.set_meta("calendar", json.dumps(media.calendar(self.apps, self.db.list_containers(), before)))
+        self._calendar_at = time.monotonic()
+
+    def _playing(self) -> None:
+        plex = next((a for a in self.apps if a.kind == "plex"), None)
+        if not plex:
+            self.db.take_meta("playing")
+            return
+        try:
+            data = {"items": media.read_playing(plex, media.find_url(plex, self.db.list_containers())), "error": ""}
+        except media.AppError as exc:
+            data = {"items": [], "error": str(exc)}
+        self.db.set_meta("playing", json.dumps(data | {"at": utcnow()}))
+        self._playing_at = time.monotonic()
+
     def cycle(self, scan: bool = True) -> None:
         for row in run_checks(self.db):
             if row["status"] == "down":
@@ -191,6 +216,9 @@ class Collector:
         update_host_alerts(self.db, self.disk_limit)
         self._backup()
         deliver(self.db, self.alerter, self.disk_limit)
+        self._calendar()
+        self._playing()
+        apps.update_icons(self.db)
         self.db.set_meta("collector_at", utcnow())
 
     def _requests(self) -> None:
@@ -199,6 +227,11 @@ class Collector:
         # An open Downloads page asks for fresh numbers. Alerts stay with the regular cycle.
         if self.db.take_meta("request_media") and time.monotonic() - self._media_at > 10:
             self._media()
+        # So does an open Home page, but only for what is playing.
+        if self.db.take_meta("request_playing") and time.monotonic() - self._playing_at > 10:
+            self._playing()
+        if self.db.take_meta("request_icons"):
+            apps.update_icons(self.db)
         if self.db.take_meta("request_alert_test"):
             result = "Alerts are not set up. Set CC_ALERT_URL."
             if self.alerter:

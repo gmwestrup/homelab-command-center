@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import __version__, home, identity, network, register
+from . import __version__, apps, home, identity, network, register
 from .alerts import is_late, update_container_alerts
 from .backup import backup_bytes
 from .collector import collector_is_running, run_checks
@@ -116,18 +116,21 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
             pass
 
         def send_data(self, data: Any, status: int = 200, mime: str = "application/json; charset=utf-8",
-                      attachment: str | None = None) -> None:
+                      attachment: str | None = None, picture: bool = False) -> None:
             body = json.dumps(data).encode() if mime.startswith("application/json") else (
                 data.encode() if isinstance(data, str) else data
             )
             self.send_response(status)
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            # The address of a picture changes with the picture, so it can be kept.
+            self.send_header("Cache-Control", "private, max-age=2592000, immutable" if picture else "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header(
                 "Content-Security-Policy",
+                # A drawing can contain scripts. Opened by itself, it must not be able to run them.
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox" if picture else
                 "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'",
             )
             if attachment:
@@ -202,6 +205,11 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                     return self.send_data([a["id"] for a in config.db.watched_assets()])
                 if path == "/api/home":
                     return self.send_data(home.overview(config.db, config.oui_table))
+                if path == "/api/apps/icon":
+                    mime, data = config.db.icon(parse_qs(urlsplit(self.path).query).get("name", [""])[0])
+                    return self.send_data(data, mime=mime, picture=True)
+                if path == "/api/calendar":
+                    return self.send_data(json.loads(config.db.all_meta().get("calendar") or "null"))
                 if path == "/api/history":
                     name = parse_qs(urlsplit(self.path).query).get("name", [""])[0]
                     return self.send_data(home.history(config.db, name))
@@ -220,6 +228,8 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                     "/": ("home.html", "text/html"),
                     "/home.js": ("home.js", "text/javascript"),
                     "/history.js": ("history.js", "text/javascript"),
+                    "/calendar": ("calendar.html", "text/html"),
+                    "/calendar.js": ("calendar.js", "text/javascript"),
                     "/inventory": ("index.html", "text/html"),
                     "/style.css": ("style.css", "text/css"),
                     "/help": ("help.html", "text/html"),
@@ -308,6 +318,9 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 if not update and path == "/api/media/refresh":
                     config.db.set_meta("request_media", "1")
                     return self.send_data({"queued": True}, 202)
+                if not update and path == "/api/playing/refresh":
+                    config.db.set_meta("request_playing", "1")
+                    return self.send_data({"queued": True}, 202)
                 if not update and path == "/api/alerts/test":
                     if not collector_is_running(config.db.all_meta()):
                         raise ValueError("The collector is not running, so no alerts can be sent")
@@ -339,11 +352,13 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 if not isinstance(record, dict):
                     raise ValueError("JSON object required")
                 if not update and path == "/api/home/apps":
-                    hidden = record.get("hidden")
-                    if not isinstance(hidden, list) or not all(isinstance(n, str) for n in hidden) or len(hidden) > 1000:
-                        raise ValueError("hidden must be a list of names")
-                    home.choose_apps(config.db, hidden)
-                    return self.send_data({"hidden": len(set(hidden))})
+                    return self.send_data({"saved": apps.save_layout(config.db, record.get("apps"))})
+                if not update and path == "/api/apps/icon":
+                    if record.get("remove") is True:
+                        config.db.drop_icon(str(record.get("name") or ""))
+                        config.db.set_meta("request_icons", "1")
+                        return self.send_data({"icon": ""})
+                    return self.send_data({"icon": apps.save_own_icon(config.db, record.get("name"), record.get("data"))})
                 if not update and path == "/api/alerts/hide":
                     key, days = record.get("key"), record.get("days")
                     if not isinstance(key, str) or isinstance(days, bool) or days not in (0, 1, 7, 30):

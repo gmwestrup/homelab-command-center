@@ -7,7 +7,7 @@
 
 # Homelab Command Center
 
-![Version](https://img.shields.io/badge/version-0.7.0-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
+![Version](https://img.shields.io/badge/version-0.8.0-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
 
 Know what you own. Know where it is. Know what is running.
 
@@ -17,7 +17,7 @@ One local app for your homelab. It keeps an asset register with lifecycle and wa
 
 ## What it does
 
-- **Home page.** What needs attention, buttons for your apps, NAS space, downloads and recent outages on one screen.
+- **Home page.** What needs attention, buttons for your apps with their own icons, in your own order and groups, what is playing in Plex, NAS space, downloads and recent outages on one screen.
 - **Asset register.** Add, edit, search and filter technology assets. Track category, status, location, owner, serial, purchase date and warranty end. Asset IDs stay stable across edits.
 - **CSV exchange.** Import and export assets. Rows with malformed dates or unknown categories are reported, not silently dropped. Existing IDs are skipped, never overwritten.
 - **Device review.** Devices come from a router or DHCP CSV, or from an ARP scan of ranges you list. They wait in a review queue. You link each one to an existing asset or create a new asset from it. Scans never create assets by themselves, and an IP address is never used as an identity.
@@ -25,6 +25,7 @@ One local app for your homelab. It keeps an asset register with lifecycle and wa
 - **Network map.** Shows every address: who uses it, what is free, conflicts, and devices that moved. Tells you when a device you have never seen joins.
 - **Device watching.** Shows whether cameras, switches and other equipment are online, even when they ignore ping, and notices when another device has taken over an address.
 - **History.** When each service or device dropped out, for how long, and its uptime over 1, 7 and 30 days.
+- **Calendar.** Release dates of the movies, shows and music you follow, from Radarr, Sonarr and Lidarr.
 - **Downloads.** Follows movies, shows, music and books from request to library, and shows what is stuck and why.
 - **NAS health.** Processor, memory, temperatures, disk space and RAID state for this machine and any other NAS or Linux box.
 - **Alerts.** Tells you through ntfy, Discord or a webhook when a service or container goes down, and when it recovers.
@@ -109,6 +110,8 @@ Each app is optional. Set its key on the collector and it appears on the **Downl
 | Plex | `CC_PLEX_KEY` | A Plex token. Plex's support site explains how to find it. |
 
 Addresses are found from the container list when `CC_DOCKER=1`, or the app's usual port on this machine is tried. For an app on another machine, or one that lives under a path, set its address: `CC_PLEX_URL=http://192.168.x.20:32400` or `CC_RADARR_URL=http://127.0.0.1:7878/radarr`. Every app has such a `_URL` setting.
+
+The same keys fill the **Calendar** page and **Playing now** on the Home page. Nothing else has to be set.
 
 Command Center only reads. It never starts, retries, deletes or approves anything.
 

@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calendar - Homelab Command Center</title><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="stylesheet" href="/style.css"><script src="/calendar.js" defer></script></head><body>
+<aside><div class="brand"><img class="logo-img" src="/icon.svg" alt="" width="44" height="44"><div><strong>Homelab Command Center</strong><small>Version __VERSION__</small></div></div><nav><a href="/">Home</a><a href="/inventory#inventory">Asset inventory</a><a href="/inventory#discovery">Device observations</a><a href="/inventory#lifecycle">Lifecycle overview</a><a href="/inventory#exchange">Import / export</a><a href="/network">Network</a><a href="/status">Status</a><a href="/downloads">Downloads</a><a class="active" href="/calendar">Calendar</a><a href="/help">Help</a></nav><div class="side-bottom"><small>Your data stays on this device</small></div></aside>
+<main>
+<header><div><p class="eyebrow">MEDIA</p><h1>Calendar</h1><p id="checked" class="muted"></p></div></header>
+<div id="notice" class="notice" role="status" hidden></div>
+<section class="panel" id="setup" hidden><div class="panel-head"><div><h2>Nothing to show yet</h2><p class="muted">Release dates come from Radarr, Sonarr and Lidarr, once they are connected.</p></div><a class="button" href="/help#downloads">How to connect your apps</a></div></section>
+<section class="panel" id="month" aria-labelledby="month-title" hidden>
+<div class="panel-head"><h2 id="month-title" aria-live="polite"></h2><div class="actions"><button id="previous" aria-label="Previous month">‹</button><button id="today">Today</button><button id="next" aria-label="Next month">›</button></div></div>
+<div id="kinds" class="calendar-kinds"></div>
+<div id="weekdays" class="calendar-grid weekdays" aria-hidden="true"></div><div id="days" class="calendar-grid"></div>
+<div class="home-list" id="day"><h3 id="day-title"></h3><div id="day-rows"></div></div>
+</section>
+<footer>Homelab Command Center</footer></main></body></html>

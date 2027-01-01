@@ -101,6 +101,11 @@ ADDITIONAL_SQL = (
     "CREATE INDEX IF NOT EXISTS outages_by_name ON outages(name, started_at)",
     # When checking began, which service_checks forgets after a while.
     "CREATE TABLE IF NOT EXISTS checked_since (name TEXT PRIMARY KEY, since TEXT NOT NULL)",
+    # Pictures for the app buttons. own = 1 was chosen by hand. An empty version means none was found.
+    """CREATE TABLE IF NOT EXISTS app_icons (
+        name TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL, version TEXT NOT NULL,
+        own INTEGER NOT NULL DEFAULT 0, address TEXT NOT NULL, checked_at TEXT NOT NULL
+    )""",
     "CREATE TABLE IF NOT EXISTS watched_assets (asset_id TEXT PRIMARY KEY)",
     """CREATE TABLE IF NOT EXISTS link_history (
         id INTEGER PRIMARY KEY,
@@ -311,6 +316,41 @@ class Database:
         return assets
 
     # Notes shared by the web page and the collector ---------------------------
+
+    def icon_sources(self) -> dict[str, dict[str, Any]]:
+        with self.connect() as db:
+            return {r["name"]: dict(r) for r in db.execute("SELECT name, version, own, address, checked_at FROM app_icons")}
+
+    def icon_versions(self) -> dict[str, dict[str, Any]]:
+        return {name: {"version": r["version"], "own": bool(r["own"])} for name, r in self.icon_sources().items()}
+
+    def icon(self, name: str) -> tuple[str, bytes]:
+        with self.connect() as db:
+            row = db.execute("SELECT mime, data FROM app_icons WHERE name = ? AND version != ''", (name,)).fetchone()
+        if row is None:
+            raise KeyError("There is no picture")
+        return row["mime"], row["data"]
+
+    def save_icon(self, name: str, mime: str, data: bytes, version: str, own: bool, address: str, at: str) -> None:
+        """A picture that was found never replaces one that was chosen by hand."""
+        with self._write_lock, self.connect() as db:
+            db.execute("""INSERT INTO app_icons (name, mime, data, version, own, address, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET mime = excluded.mime, data = excluded.data, version = excluded.version,
+                own = excluded.own, address = excluded.address, checked_at = excluded.checked_at
+                WHERE excluded.own = 1 OR app_icons.own = 0""", (name, mime, data, version, int(own), address, at))
+
+    def touch_icon(self, name: str, at: str) -> None:
+        with self._write_lock, self.connect() as db:
+            db.execute("UPDATE app_icons SET checked_at = ? WHERE name = ?", (at, name))
+
+    def drop_icon(self, name: str) -> None:
+        with self._write_lock, self.connect() as db:
+            db.execute("DELETE FROM app_icons WHERE name = ?", (name,))
+
+    def forget_icons(self, names: set[str]) -> None:
+        """Apps that are gone. A picture chosen by hand stays, in case the app comes back."""
+        with self._write_lock, self.connect() as db:
+            db.executemany("DELETE FROM app_icons WHERE name = ? AND own = 0", [(n,) for n in names])
 
     def set_meta(self, key: str, value: str) -> None:
         with self._write_lock, self.connect() as db:

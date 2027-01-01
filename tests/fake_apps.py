@@ -33,11 +33,28 @@ def episode(number):
     return {"seriesId": 1, "series": {"title": "Example Show", "tvdbId": 77}, "episode": {"seasonNumber": 2, "episodeNumber": number}}
 
 
+def day(ahead):
+    return time.strftime("%Y-%m-%dT00:00:00Z", time.gmtime(time.time() + 86400 * ahead))
+
+
+CALENDAR = {
+    "radarr": [{"title": "Winter Atlas", "year": 2032, "inCinemas": day(-200), "digitalRelease": day(3), "physicalRelease": day(40), "hasFile": False}],
+    "sonarr": [{"series": {"title": "Example Show"}, "seasonNumber": 2, "episodeNumber": n, "title": f"Part {n}",
+                "airDateUtc": iso(-60 * 24 * n), "hasFile": n == 1} for n in (1, 2, 8)],
+    "lidarr": [{"artist": {"artistName": "The Examples"}, "title": "More Songs", "releaseDate": day(2), "statistics": {"percentOfTracks": 0}}],
+}
+SESSIONS = {"MediaContainer": {"size": 2, "Metadata": [
+    {"type": "episode", "grandparentTitle": "Example Show", "parentIndex": 2, "index": 1, "title": "Part 1", "duration": 1000, "viewOffset": 250,
+     "User": {"title": "Sam"}, "Player": {"title": "Living room", "state": "playing"}, "TranscodeSession": {"videoDecision": "transcode"}},
+    {"type": "movie", "title": "Morning Tide", "year": 2031, "duration": 1000, "viewOffset": 900,
+     "User": {"title": "Alex"}, "Player": {"product": "Plex Web", "state": "paused"}}]}}
+
+
 def default_answers():
     """{app: {path: answer}}"""
     arr = {"health": [], "wanted/missing": {"totalRecords": 12, "records": []},
            "rootfolder": [{"path": "/movies", "freeSpace": 900e9, "accessible": True}], "history": {"records": []}}
-    return {
+    answers = {
         "radarr": arr | {
             "queue": {"records": [
                 queue_row(1, "SAB_1", **movie("Paper Lanterns", 101)),
@@ -88,6 +105,10 @@ def default_answers():
         "cwa": {"/opds/new": '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>x</title>'
                              '<entry><title>Tides &amp; Time</title><author><name>C. Scribe</name></author></entry></feed>'},
     }
+    for kind, rows in CALENDAR.items():
+        answers[kind]["calendar"] = rows
+    answers["plex"]["/status/sessions"] = SESSIONS
+    return answers
 
 
 class FakeApps:

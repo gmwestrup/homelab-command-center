@@ -1,10 +1,10 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Help - Homelab Command Center</title><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="stylesheet" href="/style.css"></head><body>
-<aside><div class="brand"><img class="logo-img" src="/icon.svg" alt="" width="44" height="44"><div><strong>Homelab Command Center</strong><small>Version __VERSION__</small></div></div><nav><a href="/">Home</a><a href="/inventory#inventory">Asset inventory</a><a href="/inventory#discovery">Device observations</a><a href="/inventory#lifecycle">Lifecycle overview</a><a href="/inventory#exchange">Import / export</a><a href="/network">Network</a><a href="/status">Status</a><a href="/downloads">Downloads</a><a class="active" href="/help">Help</a></nav><div class="side-bottom"><small>Your data stays on this device</small></div></aside>
+<aside><div class="brand"><img class="logo-img" src="/icon.svg" alt="" width="44" height="44"><div><strong>Homelab Command Center</strong><small>Version __VERSION__</small></div></div><nav><a href="/">Home</a><a href="/inventory#inventory">Asset inventory</a><a href="/inventory#discovery">Device observations</a><a href="/inventory#lifecycle">Lifecycle overview</a><a href="/inventory#exchange">Import / export</a><a href="/network">Network</a><a href="/status">Status</a><a href="/downloads">Downloads</a><a href="/calendar">Calendar</a><a class="active" href="/help">Help</a></nav><div class="side-bottom"><small>Your data stays on this device</small></div></aside>
 <main class="help">
 <header><div><p class="eyebrow">GUIDE</p><h1>Help</h1><p class="muted">How to use Homelab Command Center.</p></div><a class="button" href="https://github.com/gmwestrup/homelab-command-center" target="_blank" rel="noopener noreferrer">Project on GitHub</a></header>
 
 <section class="panel"><h2>On this page</h2>
-<ul class="toc"><li><a href="#start">Getting started</a></li><li><a href="#home">Home page</a></li><li><a href="#assets">Assets</a></li><li><a href="#devices">Devices found on your network</a></li><li><a href="#network">Network map</a></li><li><a href="#csv">Import and export</a></li><li><a href="#services">Services</a></li><li><a href="#containers">Containers</a></li><li><a href="#nas">NAS health</a></li><li><a href="#watching">Watching devices</a></li><li><a href="#history">History</a></li><li><a href="#downloads">Downloads</a></li><li><a href="#alerts">Alerts</a></li><li><a href="#settings">Settings</a></li><li><a href="#backup">Back up and update</a></li><li><a href="#problems">Fixing problems</a></li></ul></section>
+<ul class="toc"><li><a href="#start">Getting started</a></li><li><a href="#home">Home page</a></li><li><a href="#assets">Assets</a></li><li><a href="#devices">Devices found on your network</a></li><li><a href="#network">Network map</a></li><li><a href="#csv">Import and export</a></li><li><a href="#services">Services</a></li><li><a href="#containers">Containers</a></li><li><a href="#nas">NAS health</a></li><li><a href="#watching">Watching devices</a></li><li><a href="#history">History</a></li><li><a href="#downloads">Downloads</a></li><li><a href="#calendar">Calendar</a></li><li><a href="#alerts">Alerts</a></li><li><a href="#settings">Settings</a></li><li><a href="#backup">Back up and update</a></li><li><a href="#problems">Fixing problems</a></li></ul></section>
 
 <section class="panel" id="start"><h2>Getting started</h2>
 <ol><li>On <a href="/status">Status</a>, choose <strong>Watch all with a port</strong> to start checking your containers, or <strong>+ Add service</strong> for anything else.</li>
@@ -16,7 +16,14 @@
 <p><a href="/">Home</a> shows everything that needs attention. Red is a problem, and yellow is something to check when you have time.</p>
 <ul><li><strong>Look</strong> opens the page where you can see more.</li>
 <li><strong>Hide for a week</strong> puts away something you already know about. It comes back by itself after a week if it is still wrong. Alerts are not affected.</li>
-<li><strong>Apps</strong> has a button for each service and connected media app. The dot is green when it is up and red when it is down. Choose <strong>Edit</strong> to pick which ones to show. To add one, add it as a <a href="#services">service</a>.</li></ul></section>
+<li><strong>Apps</strong> has a button for each service and connected media app. The dot is green when it is up and red when it is down. To add one, add it as a <a href="#services">service</a>.</li>
+<li><strong>Coming up</strong> lists releases in the next 7 days, and <strong>Playing now</strong> what people are watching in Plex. They appear once those apps are connected under <a href="#downloads">Downloads</a>.</li></ul>
+<h3>Arrange your apps</h3>
+<ol><li>Choose <strong>Edit</strong>.</li>
+<li>Drag an app to where you want it. On a phone, choose the app and use <strong>Move earlier</strong> and <strong>Move later</strong>.</li>
+<li>Choose an app to hide it, or to put it in a group such as Books. Type a new name to start a group.</li>
+<li>Choose <strong>Save</strong>.</li></ol>
+<p>Each app's icon is taken from the app itself. If one shows only a letter, its page has no usable icon: choose the app while editing, then <strong>Choose a picture</strong>.</p></section>
 
 <section class="panel" id="assets"><h2>Assets</h2>
 <p>An asset is a piece of equipment you own. Only the name is required. Add the purchase date and warranty end when you know them: <strong>Warranty attention</strong> counts assets whose warranty has ended or ends within 90 days.</p>
@@ -93,6 +100,9 @@
 <p>Command Center finds the apps on its own machine by itself. For one on another machine, also set its address, for example <code>CC_PLEX_URL</code> to <code>http://192.168.x.20:32400</code>. If an app lives in a folder, add that too: <code>CC_RADARR_URL</code> as <code>http://127.0.0.1:7878/radarr</code>.</p>
 <p><strong>Needs attention</strong> lists downloads that failed, were not imported, or have not moved for an hour, with the reason the app gives. The button opens that app so you can fix it. When Radarr, Sonarr or Lidarr is already looking for another copy, it is not listed here.</p>
 <p>Command Center only reads from these apps. It never retries, deletes or approves anything. Keep the keys private, because they usually allow full control of the app.</p></section>
+
+<section class="panel" id="calendar"><h2>Calendar</h2>
+<p>The <a href="/calendar">Calendar</a> shows when movies, episodes and albums come out, from Radarr, Sonarr and Lidarr. Choose a day to see everything on it. Faded titles are already in your library. Only what those apps monitor is listed, from two months back to three months ahead. It is updated twice an hour.</p></section>
 
 <section class="panel" id="alerts"><h2>Alerts</h2>
 <p>The easiest way is ntfy, a free phone app that needs no account.</p>
