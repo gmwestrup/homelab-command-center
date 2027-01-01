@@ -50,11 +50,16 @@
 - Weather from a Tempest station, and a clock
 - Photo slideshow from Immich, and indexer status from Prowlarr
 
-## 1.0.0 (this release)
+## 1.0.0
 - Trends over time, and when a disk will be full
 - Labels with a QR code
 - Certificates that end soon
 - Weekly summary
+
+## 1.1.0 (this release)
+- Drives: what each is used for, and whether one is slow
+- Which apps keep their files on spinning drives
+- Restore a backup from the page
 
 ## Later
 - Read-only adapters for routers and switches that offer a supported API, verified per model

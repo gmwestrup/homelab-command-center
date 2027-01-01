@@ -210,6 +210,27 @@ $('observation-review-form').onsubmit = async event => {
   }
 };
 
+$('restore').onclick = () => {
+  $('restore-file').value = '';
+  $('restore-message').textContent = '';
+  $('restore-confirm').disabled = true;
+  $('restore-dialog').showModal();
+};
+$('restore-file').onchange = () => { $('restore-message').textContent = ''; $('restore-confirm').disabled = !$('restore-file').files.length; };
+$('restore-confirm').onclick = async () => {
+  $('restore-confirm').disabled = true;
+  $('restore-message').textContent = 'Restoring…';
+  try {
+    const result = await request('/api/restore', {method: 'POST', headers: {'Content-Type': 'application/vnd.sqlite3'}, body: $('restore-file').files[0]});
+    $('restore-dialog').close();
+    await Promise.all([load(), loadObservations()]);
+    $('message').textContent = `The backup was restored, with ${result.assets} assets. What was here before is in the backups folder as ${result.kept}.`;
+  } catch (error) {
+    $('restore-message').textContent = error.message;
+    $('restore-confirm').disabled = false;
+  }
+};
+
 // A label with a QR code leads here with ?asset=…
 load().then(() => {
   const wanted = new URLSearchParams(location.search).get('asset');

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import apps, certificates, identity, media, network, slides, trends, weather
+from . import apps, certificates, drives, identity, media, network, slides, trends, weather
 from .alerts import (
     Alerter,
     deliver,
@@ -243,6 +243,7 @@ class Collector:
         self._health()
         update_host_alerts(self.db, self.disk_limit)
         note_busy(self.db)
+        drives.note_slow(self.db)
         trends.record(self.db)
         trends.tidy(self.db)
         self._backup()

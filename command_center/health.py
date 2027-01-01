@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from . import drives
 from .containers import ContainerError, parse_docker_ps, read_docker_ps
 
 REAL_FILESYSTEMS = {"ext2", "ext3", "ext4", "btrfs", "xfs", "zfs", "f2fs", "ntfs", "ntfs3", "fuseblk", "exfat", "vfat", "ufsd"}
@@ -30,6 +31,7 @@ CPU_SENSORS = ("coretemp", "k10temp", "zenpower", "cpu_thermal", "soc_thermal")
 DRIVE_SENSORS = ("drivetemp", "nvme")
 CONTAINER_FIELDS = {"name": 120, "image": 300, "state": 20, "status": 120, "ports": 1000}
 PROC, SYS = Path("/proc"), Path("/sys")
+METER = drives.Meter()
 
 
 def _read(path: Path) -> str:
@@ -144,7 +146,7 @@ def volumes(proc: Path = PROC, sys_root: Path = SYS, statvfs=getattr(os, "statvf
             continue
         found.append({"name": _volume_name(path)[:60], "total": total, "used": used, "free": free,
                       "percent": round(100 * used / (used + free), 1) if used + free else 0.0,
-                      "raid": raid_state(source, sys_root)})
+                      "raid": raid_state(source, sys_root), "source": source})
     return sorted(found, key=lambda v: [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", v["name"])])
 
 
@@ -169,9 +171,12 @@ def read_health(name: str, interval: int, docker: bool = False) -> dict[str, Any
     """A report for this machine, or None where it is not supported (Windows)."""
     if not sys.platform.startswith("linux"):
         return None
-    from .busy import measure  # it uses this module
+    from .busy import SOCKET, _docker, measure  # it uses this module
 
     busy = measure(docker)
+    found = volumes()
+    drives.describe_volumes(found)
+    rows = _docker("/containers/json?all=true", os.environ.get("DOCKER_HOST", "") or SOCKET) if docker else []
     mem = memory()
     cpu_temp, drive_temp = temperatures()
     uptime = _read(PROC / "uptime").split()
@@ -179,7 +184,8 @@ def read_health(name: str, interval: int, docker: bool = False) -> dict[str, Any
         "name": name, "interval": interval, "cpu": busy["cpu"] if busy else cpu_percent(), "busy": busy, "cores": os.cpu_count(),
         "memory_used": mem[0] if mem else None, "memory_total": mem[1] if mem else None,
         "cpu_temp": cpu_temp, "drive_temp": drive_temp,
-        "uptime": float(uptime[0]) if uptime else None, "volumes": volumes(),
+        "uptime": float(uptime[0]) if uptime else None, "volumes": found,
+        "drives": METER.read(found), "places": drives.places(rows, found),
     })
 
 
@@ -227,6 +233,19 @@ def clean_report(data: Any) -> dict[str, Any]:
             {key: _text(row.get(key), limit) for key, limit in CONTAINER_FIELDS.items()}
             for row in data["containers"][:300] if isinstance(row, dict) and _text(row.get("name"), 120)
         ]
+    # None: from an older version that did not look.
+    report["drives"] = [
+        {"name": _text(d.get("name"), 20), "model": _text(d.get("model"), 60), "ssd": d.get("ssd") is True, "cache": d.get("cache") is True,
+         "size": _number(d.get("size"), 0, size) or 0, "temp": _number(d.get("temp"), -50, 200),
+         "busy": _number(d.get("busy"), 0, 100), "wait": _number(d.get("wait"), 0, 10**7), "ops": _number(d.get("ops"), 0, 10**9),
+         "volumes": [_text(v, 60).replace("|", "/") for v in d.get("volumes") or [] if isinstance(v, str)][:20]}
+        for d in data["drives"][:100] if isinstance(d, dict) and _text(d.get("name"), 20) and isinstance(d.get("volumes", []), list)
+    ] if isinstance(data.get("drives"), list) else None
+    report["places"] = [
+        {"app": _text(p.get("app"), 120), "folder": _text(p.get("folder"), 300), "inside": _text(p.get("inside"), 300),
+         "volume": _text(p.get("volume"), 60).replace("|", "/"), "work": p.get("work") is True}
+        for p in data["places"][:1000] if isinstance(p, dict) and _text(p.get("app"), 120)
+    ] if isinstance(data.get("places"), list) else []
     for volume in data.get("volumes", [])[:64]:
         if not isinstance(volume, dict):
             continue
@@ -234,6 +253,7 @@ def clean_report(data: Any) -> dict[str, Any]:
         entry.update({key: _number(volume.get(key), 0, size) for key in ("total", "used", "free")})
         if not entry["name"] or None in entry.values():
             continue
+        entry["kind"] = volume["kind"] if volume.get("kind") in ("ssd", "hdd", "mixed") else ""
         raid = volume.get("raid")
         entry["raid"] = {
             "level": _text(raid.get("level"), 20),

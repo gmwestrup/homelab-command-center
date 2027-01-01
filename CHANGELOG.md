@@ -7,6 +7,14 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-01
+
+### Added
+- Drives page: every drive of each NAS, whether it is an SSD, which volume or cache it belongs to, how busy it is, and how fast it answers.
+- Where your apps keep their files: on SSDs or on spinning drives, with advice when moving settings and temporary files would help.
+- A notice on the Home page when one drive answers much slower than the others in its volume for half an hour.
+- **Restore backup** in the asset inventory, for example to move to a new NAS. What was there before is kept.
+
 ## [1.0.0] - 2027-01-01
 
 ### Added
@@ -174,7 +182,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 - Login uses HTTP Basic over plain HTTP. Use HTTPS in front of it on untrusted networks.
 - The Windows program is not code-signed, so Windows may warn about it the first time.
 
-[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/gmwestrup/homelab-command-center/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.9.1...v1.0.0
 [0.9.1]: https://github.com/gmwestrup/homelab-command-center/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.8.1...v0.9.0

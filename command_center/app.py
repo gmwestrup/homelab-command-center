@@ -13,6 +13,7 @@ import binascii
 import hmac
 import json
 import re
+import secrets
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -21,9 +22,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import __version__, apps, certificates, home, identity, network, qr, register, slides, summary, trends
+from . import __version__, apps, certificates, drives, home, identity, network, qr, register, slides, summary, trends
 from .alerts import is_late, update_container_alerts
-from .backup import backup_bytes
+from .backup import backup_bytes, restore
 from .collector import collector_is_running, run_checks
 from .containers import ContainerError, describe, parse_docker_ps, read_docker_ps
 from .db import Database, utcnow
@@ -32,6 +33,7 @@ from .services import make_spec
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_BODY = 2_000_000
+MAX_BACKUP = 1_000_000_000
 MAX_REPORT = 512_000
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]", "::1")
 
@@ -226,6 +228,8 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                     if asset_id not in {a["id"] for a in register.all_assets(config.db)}:
                         raise KeyError("There is no such asset")
                     return self.send_data(qr.svg(f"{base}/inventory?asset={quote(asset_id)}"), mime="image/svg+xml", picture=True)
+                if path == "/api/drives":
+                    return self.send_data(drives.overview(config.db))
                 if path == "/api/calendar":
                     return self.send_data(json.loads(config.db.all_meta().get("calendar") or "null"))
                 if path == "/api/history":
@@ -250,6 +254,8 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                     "/trends.js": ("trends.js", "text/javascript"),
                     "/labels": ("labels.html", "text/html"),
                     "/labels.js": ("labels.js", "text/javascript"),
+                    "/drives": ("drives.html", "text/html"),
+                    "/drives.js": ("drives.js", "text/javascript"),
                     "/busy.js": ("busy.js", "text/javascript"),
                     "/calendar": ("calendar.html", "text/html"),
                     "/calendar.js": ("calendar.js", "text/javascript"),
@@ -326,6 +332,26 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 return self.send_data({"error": str(exc)[:200]}, 400)
             self.send_data({"saved": True})
 
+        def _restore(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= length <= MAX_BACKUP or self.headers.get_content_type() != "application/vnd.sqlite3":
+                raise ValueError("Choose a backup file of Command Center, of up to 1 GB")
+            # Next to the database, because that is where there is room for it.
+            upload = Path(config.db.path).parent / f"upload-{secrets.token_hex(8)}.part"
+            self.body_read = True
+            try:
+                with open(upload, "xb") as file:
+                    left = length
+                    while left:
+                        part = self.rfile.read(min(left, 1_000_000))
+                        if not part:
+                            raise ValueError("The upload was cut off")
+                        file.write(part)
+                        left -= len(part)
+                self.send_data(restore(config.db, upload, utcnow()))
+            finally:
+                upload.unlink(missing_ok=True)
+
         def _mutate(self, update: bool) -> None:
             if not update and urlsplit(self.path).path == "/api/agent/report":
                 return self._agent_report()
@@ -363,6 +389,8 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                     config.db.replace_containers(parse_docker_ps(read_docker_ps()), utcnow())
                     return self.send_data(config.db.list_containers())
 
+                if not update and path == "/api/restore":
+                    return self._restore()
                 length = int(self.headers.get("Content-Length", "0"))
                 if length < 1 or length > MAX_BODY:
                     raise ValueError("Invalid request size")

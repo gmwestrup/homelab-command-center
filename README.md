@@ -7,7 +7,7 @@
 
 # Homelab Command Center
 
-![Version](https://img.shields.io/badge/version-1.0.0-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
+![Version](https://img.shields.io/badge/version-1.1.0-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
 
 Know what you own. Know where it is. Know what is running.
 
@@ -29,6 +29,7 @@ One local app for your homelab. It keeps an asset register with lifecycle and wa
 - **Downloads.** Follows movies, shows, music and books from request to library, and shows what is stuck and why.
 - **NAS health.** Processor, memory, temperatures, disk space and RAID state for this machine and any other NAS or Linux box.
 - **What is keeping it busy.** Which containers work hardest on each NAS, and a notice when one stays busy.
+- **Drives.** What each drive is used for, whether one lags behind, and which apps keep their files on slow drives.
 - **Trends.** How busy and how full each NAS was over time, and when a disk will be full.
 - **Labels.** Print QR codes for your equipment. Scan one to open its record.
 - **Certificates.** When the certificate of each https service ends.
@@ -42,6 +43,8 @@ One local app for your homelab. It keeps an asset register with lifecycle and wa
 |---|---|
 | ![The Trends page, with graphs for each NAS and when its disks will be full.](assets/screenshots/trends.png) | ![The Status page, with NAS health and watched devices.](assets/screenshots/status.png) |
 | ![The release calendar.](assets/screenshots/calendar.png) | ![Printing labels with QR codes.](assets/screenshots/labels.png) |
+
+![The Drives page, with the volumes, drives and folders of a NAS.](assets/screenshots/drives.png)
 
 The screenshots show invented data.
 
@@ -137,6 +140,16 @@ The **Trends** page fills by itself. The first graphs appear after a few minutes
 To follow the certificate of a website, add it on the **Status** page as a service with its https address. You are reminded 14 days before it ends. Certificates that a device made for itself are listed, but give no reminder.
 
 For a weekly summary as a message, set up alerts and set `CC_WEEKLY_SUMMARY` to a day such as `sunday`. It is sent after 9 in the morning, in the time zone of `TZ`.
+
+## Drives
+
+The **Drives** page needs no settings of its own. To list where your apps keep their files, the collector or agent needs `CC_DOCKER=1`, the Docker socket, and the NAS mounted at `/host`.
+
+Command Center does not read S.M.A.R.T. values, because that takes full control over the drives. Check the health of your drives in the settings of your NAS too.
+
+## Move to a new machine
+
+In the asset inventory, choose **Download backup** on the old machine. Install Command Center on the new one, then choose **Restore backup** there. Copy the settings of your stack by hand, because keys and passwords are not in a backup.
 
 ## Labels
 

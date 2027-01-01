@@ -1344,11 +1344,11 @@ def test_calendar_and_what_is_playing():
 OBS = [1588948614, 0.18, 0.22, 0.27, 144, 6, 1017.57, 22.37, 50.26, 328, 0.03, 3, 0.0, 0, 0, 0, 2.410, 1]
 
 
-def _obs(ago=0, serial="ST-00000512", **values):
+def _obs(ago=0, serial="ST-00000512", now=None, **values):
     import time
 
     row = list(OBS)
-    row[0] = int(time.time()) - 60 * ago
+    row[0] = int(now or time.time()) - 60 * ago
     for index, value in values.items():
         row[int(index[1:])] = value
     return json.dumps({"serial_number": serial, "type": "obs_st", "hub_sn": "HB-00013030", "obs": [row]}).encode()
@@ -1393,7 +1393,8 @@ def test_rain_is_added_up_over_a_day():
     from command_center import weather
 
     db = fresh_db()
-    add = lambda ago, rain, serial="": weather.add_reading(db, weather.read_announcement(_obs(ago, _12=rain, _13=1)), serial)
+    start = _later(0).timestamp()  # one clock reading, so a slow machine cannot change what is a repeat
+    add = lambda ago, rain, serial="": weather.add_reading(db, weather.read_announcement(_obs(ago, now=start, _12=rain, _13=1)), serial)
     total = lambda: json.loads(db.all_meta()["weather_station"])["rain_day"]
     assert add(60 * 30, 9) and add(60 * 20, 1) and add(2, 0.5) and add(1, 0.25)
     assert total() == 1.75  # the rain of 30 hours ago is NOT in it
@@ -1763,6 +1764,203 @@ def test_labels_and_codes():
         for path in ("/labels", "/labels.js", "/trends", "/trends.js", "/api/trends", "/api/trends?range=year"):
             assert get(path)[0] == 200, path
         assert get("/api/trends?range=century")[0] == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _fake_nas(folder, cached=False):
+    """/sys and /proc of a NAS with six spinning drives in volume1 and two SSDs: as volume2, or as a cache."""
+    block = folder / "sys" / "block"
+
+    def drive(name, rotational, part):
+        (block / name / "queue").mkdir(parents=True)
+        (block / name / "slaves").mkdir()
+        (block / name / part).mkdir()
+        (block / name / "device").mkdir()
+        (block / name / "queue" / "rotational").write_text(f"{rotational}\n")
+        (block / name / "size").write_text(str(4 * 10**12 // 512))
+        (block / name / "device" / "model").write_text("EXAMPLE  4000 ")
+
+    def layer(name, *below):
+        for each in below:
+            (block / name / "slaves" / each).mkdir(parents=True)
+
+    for letter in "abcdef":
+        drive(f"sd{letter}", 1, f"sd{letter}4")
+    for n in (0, 1):
+        drive(f"nvme{n}n1", 0, f"nvme{n}n1p4")
+    drive("sdg", 0, "sdg1")  # too small: the one that the NAS starts from
+    (block / "sdg" / "size").write_text(str(8 * 10**9 // 512))
+    layer("md1", *(f"sd{x}4" for x in "abcdef"))
+    layer("md2", "nvme0n1p4", "nvme1n1p4")
+    if cached:
+        layer("dm-0", "md1", "md2")
+    (folder / "proc" / "self").mkdir(parents=True)
+    host = folder / "host"
+    lines = [f"/dev/root {host} ext4 ro 0 0", f"/dev/{'dm-0' if cached else 'md1'} {host}/volume1 btrfs ro 0 0"]
+    lines += [] if cached else [f"/dev/md2 {host}/volume2 ext4 ro 0 0"]
+    (folder / "proc" / "self" / "mounts").write_text("\n".join(lines))
+    for path in ("volume1/Docker/radarr/config", "volume1/Media", "volume2/Apps/db", "share"):
+        (host / path).mkdir(parents=True, exist_ok=True)
+    return block.parent, folder / "proc", host
+
+
+def _diskstats(proc, **drives):
+    """drives: {name: (requests, milliseconds waited, milliseconds busy)}"""
+    (proc / "diskstats").write_text("".join(f" 8 0 {n} {r} 0 0 {w} 0 0 0 0 0 {b} 0 0 0\n" for n, (r, w, b) in drives.items()))
+
+
+def _volumes(cached=False):
+    return [{"name": "volume1", "source": "/dev/dm-0" if cached else "/dev/md1", "total": 20e12, "used": 9e12, "free": 11e12, "percent": 45.0, "raid": None}] + (
+        [] if cached else [{"name": "volume2", "source": "/dev/md2", "total": 1e12, "used": 1e11, "free": 9e11, "percent": 10.0, "raid": None}])
+
+
+def test_drives_and_what_they_are_used_for():
+    from command_center import drives, health
+    from command_center.drives import note_slow
+
+    sys_root, proc, host = _fake_nas(Path(tempfile.mkdtemp()))
+    found = _volumes()
+    drives.describe_volumes(found, sys_root)
+    assert [(v["kind"], len(v["drives"])) for v in found] == [("hdd", 6), ("ssd", 2)]
+    meter = drives.Meter(proc, sys_root)
+    _diskstats(proc, **{f"sd{x}": (1000, 5000, 9000) for x in "abcdef"}, nvme0n1=(1, 1, 1))
+    first = {d["name"]: d for d in meter.read(found, 100)}
+    assert set(first) == {*(f"sd{x}" for x in "abcdef"), "nvme0n1", "nvme1n1"}  # NOT the small one
+    assert first["sda"]["busy"] is None and first["sda"]["model"] == "EXAMPLE 4000" and first["nvme0n1"]["volumes"] == ["volume2"]
+    _diskstats(proc, **{f"sd{x}": (4000, 5000 + 3000 * (200 if x == "d" else 12), 9000 + 150_000) for x in "abcdef"}, nvme0n1=(301, 61, 301))
+    second = {d["name"]: d for d in meter.read(found, 400)}
+    assert (second["sda"]["ops"], second["sda"]["wait"], second["sda"]["busy"]) == (10.0, 12.0, 50.0) and second["sdd"]["wait"] == 200.0
+    _diskstats(proc, sda=(5, 5, 5))
+    assert {d["name"]: d for d in meter.read(found, 700)}["sda"]["busy"] is None  # a restart sets the counters back
+    assert {d["name"]: d for d in meter.read(found, 1000)}["sda"]["ops"] == 0
+
+    # The same NAS with the SSDs as a cache in front of the spinning drives.
+    sys_root2, proc2, _ = _fake_nas(Path(tempfile.mkdtemp()), cached=True)
+    cached = _volumes(cached=True)
+    drives.describe_volumes(cached, sys_root2)
+    assert cached[0]["kind"] == "mixed" and len(cached[0]["drives"]) == 8
+    (proc2 / "diskstats").write_text("")
+    assert [d["name"] for d in drives.Meter(proc2, sys_root2).read(cached, 1) if d["cache"]] == ["nvme0n1", "nvme1n1"]
+
+    # One drive that stays slow is mentioned after half an hour, and not before.
+    db = fresh_db()
+    Collector(db=db).announce()
+    report = health.clean_report({"name": "NAS", "volumes": found, "drives": list(second.values()), "places": []})
+    db.save_host(report, "local", utcnow())
+    texts = lambda: [i["text"] for i in home.overview(db)["items"]]
+    note_slow(db)
+    assert texts() == [] and drives.slow_drives(report) == {"sdd": 16.7}
+    db.set_meta("slow_drives", "{}")
+    note_slow(db, _later(-31))
+    note_slow(db)
+    assert len(texts()) == 1 and "drive sdd answers 17 times slower" in texts()[0]
+    assert [d["name"] for d in drives.overview(db)[0]["drives"] if d["slow"]] == ["sdd"]
+    for drive in report["drives"]:
+        drive["wait"] = 12.0
+    db.save_host(report, "local", utcnow())
+    note_slow(db)
+    assert texts() == []
+    assert health.clean_report({"name": "Old", "volumes": []})["drives"] is None  # from an older version
+    odd = health.clean_report({"name": "Odd", "volumes": [], "drives": [5, {}, {"name": "sda", "volumes": 5}, {"name": "sdb", "busy": "x", "volumes": [1, "v|1"]}],
+                               "places": [7, {"app": "a\n", "folder": "/x", "work": "yes"}]})
+    assert [(d["name"], d["busy"], d["volumes"]) for d in odd["drives"]] == [("sdb", None, ["v/1"])] and odd["places"][0]["app"] == "a" and not odd["places"][0]["work"]
+
+
+def test_where_apps_keep_their_files():
+    from command_center import drives
+
+    work = lambda inside, outside="/volume1/x": drives.is_work(inside, outside)
+    for inside in ("/config", "/var/lib/postgresql/data", "/data/db", "/app/config", "/incomplete", "/downloads/incomplete", "/transcode", "/library/config", "/cache"):
+        assert work(inside), inside
+    for inside in ("/movies", "/data/media/tv", "/audiobooks", "/downloads", "/photos", "/usr/src/app/upload", "/mnt/stuff"):
+        assert not work(inside), inside
+    assert work("/app/data", "/share/Docker/app/data") and not work("/books", "/share/Docker/books")
+    if not sys.platform.startswith("linux"):
+        return  # the rest reads links and mounts as Linux has them
+    sys_root, proc, host = _fake_nas(Path(tempfile.mkdtemp()))
+    (host / "share" / "Docker").symlink_to("/volume1/Docker")  # as seen by the NAS itself, NOT from the container
+    (host / "share" / "Loop").symlink_to("/share/Loop")
+    (host / "volume1" / "Docker" / "moved").symlink_to("../../volume2/Apps")
+    found = _volumes()
+    drives.describe_volumes(found, sys_root)
+    mount = lambda source, inside: {"Type": "bind", "Source": source, "Destination": inside}
+    rows = [{"Names": ["/radarr"], "Mounts": [mount("/share/Docker/radarr/config", "/config"), mount("/volume1/Media", "/movies"),
+                                              mount("/var/run/docker.sock", "/var/run/docker.sock"), mount("/etc/localtime", "/etc/localtime"), mount("/", "/host")]},
+            {"Names": ["/photos-db"], "Mounts": [mount("/share/Docker/moved/db", "/var/lib/postgresql/data")]},
+            {"Names": ["/odd"], "Mounts": [mount("/share/Loop/x", "/config"), {"Type": "tmpfs"}]}, {"Names": None, "Mounts": None}]
+    places = drives.places(rows, found, proc, host)
+    assert [(p["app"], p["inside"], p["volume"], p["work"]) for p in places] == [
+        ("odd", "/config", "", True), ("photos-db", "/var/lib/postgresql/data", "volume2", True), ("radarr", "/config", "volume1", True), ("radarr", "/movies", "volume1", False)]
+    (proc / "self" / "mounts").write_text("/dev/md1 /app/data ext4 rw 0 0")
+    assert drives.places(rows, found, proc, host) == []  # the folders of the NAS are not mounted
+
+    machine = {"volumes": found, "places": places, "drives": []}
+    assert drives.advice(machine) == ("1 app keeps its settings or temporary files on spinning drives, and volume2 is on SSDs with 900 GB free. "
+                                      "Moving those folders there makes the apps faster and the drives quieter.")
+    found[1]["free"] = 1e9
+    assert drives.advice(machine).endswith("An SSD for those folders would make them faster.")
+    machine["drives"] = [{"ssd": True, "cache": False, "volumes": []}]
+    assert "an SSD here that no volume uses" in drives.advice(machine)
+    machine["drives"] = [{"ssd": True, "cache": True, "volumes": ["volume1"]}]
+    assert "are a cache" in drives.advice(machine)
+    assert drives.advice(machine | {"places": [p for p in places if p["app"] == "photos-db"]}) == ""
+
+
+def test_restoring_a_backup():
+    from command_center.backup import backup_bytes
+
+    old, new = fresh_db(), fresh_db()
+    register.put(old, {"name": "From the old NAS"})
+    old.add_service("Web", "127.0.0.1:1")
+    old.set_meta("home_apps", json.dumps([{"name": "Web", "hidden": False, "group": "Tools"}]))
+    old.set_meta("scan_networks", json.dumps(["192.168.9.0/24"]))
+    with old.connect() as conn:
+        conn.execute("DROP TABLE host_samples")  # as an older version left it
+    good = backup_bytes(Path(old.path))
+    register.put(new, {"name": "Made by mistake"})
+    Collector(db=new, interval=60).announce()
+    new.set_meta("weather_since", utcnow())
+    folder = Path(new.path).parent
+    server = _serve(AppConfig(db=new))
+
+    def send(data, kind="application/vnd.sqlite3"):
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=20)
+        conn.request("POST", "/api/restore", data, {"Content-Type": kind})
+        response = conn.getresponse()
+        answer = response.status, json.loads(response.read())
+        conn.close()
+        return answer
+
+    def other(sql):
+        path = folder / "other"
+        path.unlink(missing_ok=True)
+        path.write_bytes(good)
+        with sqlite3.connect(path) as conn:
+            conn.execute(sql)
+        conn.close()
+        data = path.read_bytes()
+        path.unlink()
+        return data
+
+    try:
+        names = lambda: [a["name"] for a in register.all_assets(new)]
+        for bad in (b"hello", b"SQLite format 3\x00" + b"x" * 5000, good[:len(good) // 2], other("PRAGMA user_version = 99"), other("DROP TABLE assets"),
+                    other("CREATE TRIGGER t AFTER INSERT ON assets BEGIN DELETE FROM assets; END")):
+            status, answer = send(bad)
+            assert status == 400 and answer["error"] and names() == ["Made by mistake"], answer
+        assert send(good, "text/plain")[0] == 400
+        status, answer = send(good)
+        assert status == 200 and answer["assets"] == 1 and names() == ["From the old NAS"]
+        assert [s["name"] for s in new.list_services()] == ["Web"] and "Tools" in new.all_meta()["home_apps"]
+        meta = new.all_meta()
+        assert collector_is_running(meta) and meta["collector_interval"] == "60" and json.loads(meta["scan_networks"]) == [] and "weather_since" in meta
+        assert _request(server, "GET", "/api/trends")[0] == 200  # the missing table is back
+        kept = Database(folder / "backups" / answer["kept"])
+        assert [a["name"] for a in register.all_assets(kept)] == ["Made by mistake"]
+        assert not list(folder.glob("*.part"))
+        assert _request(server, "GET", "/drives")[0] == 200 and _request(server, "GET", "/api/drives")[0] == 200
     finally:
         server.shutdown()
         server.server_close()

@@ -130,3 +130,6 @@ main section[id]{scroll-margin-top:16px}
 .head-links{display:flex;gap:16px}.head-links a{color:var(--accent);font-size:13px}
 main>.panel+.panel,#hosts>.panel+.panel,main>.panel+.range,main>.notice+.panel{margin-top:22px}
 .graph .average{color:#e8edf5;font-weight:600}
+.drives h3{margin:18px 20px 8px;font-size:14px;color:#aebbc9}.drives-note{padding:0 20px 14px}.drives-advice{margin:0 20px 6px;padding:11px 14px;border-left:3px solid #e2a13c;border-radius:6px;background:#1d2433;font-size:14px}.drives td{font-size:13px;overflow-wrap:anywhere}.drives .asset-name{font-size:13px}
+.drives-filter{display:flex;flex-wrap:wrap;align-items:end;gap:14px 24px;margin:0 0 20px}.drives-filter label:first-child{flex:0 1 340px;font-size:13px}.drives-filter input[type=search]{display:block;width:100%;margin-top:6px}.drives-filter .check{padding-bottom:10px;font-size:14px}
+#restore-dialog{width:min(480px,calc(100vw - 32px))}#restore-dialog p{margin:0 0 14px}
