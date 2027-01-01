@@ -136,6 +136,18 @@ def update_host_alerts(db: Database, disk_limit: float) -> None:
             db.open_alert(key, message)
 
 
+BUSY_PERCENT = 80
+
+
+def note_busy(db: Database, now: datetime | None = None) -> None:
+    """Remember since when a machine has been working hard without a break. Shown on the Home page, and not sent."""
+    now = now or datetime.now(timezone.utc)
+    before = json.loads(db.all_meta().get("busy_since") or "{}")
+    db.set_meta("busy_since", json.dumps({
+        h["name"]: before.get(h["name"]) or now.isoformat(timespec="seconds")
+        for h in db.list_hosts() if (h["cpu"] or 0) >= BUSY_PERCENT and not is_late(h, now)}))
+
+
 def update_media_alerts(db: Database) -> None:
     open_keys = db.open_alerts()
     for key, (_, message) in media.problems(_media_data(db)).items():

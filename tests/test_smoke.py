@@ -6,6 +6,7 @@ Run with: python tests/test_smoke.py
 import base64
 import http.client
 import json
+import os
 import sqlite3
 import sys
 import tempfile
@@ -1338,6 +1339,243 @@ def test_calendar_and_what_is_playing():
         fake.close()
         server.shutdown()
         server.server_close()
+
+
+OBS = [1588948614, 0.18, 0.22, 0.27, 144, 6, 1017.57, 22.37, 50.26, 328, 0.03, 3, 0.0, 0, 0, 0, 2.410, 1]
+
+
+def _obs(ago=0, serial="ST-00000512", **values):
+    import time
+
+    row = list(OBS)
+    row[0] = int(time.time()) - 60 * ago
+    for index, value in values.items():
+        row[int(index[1:])] = value
+    return json.dumps({"serial_number": serial, "type": "obs_st", "hub_sn": "HB-00013030", "obs": [row]}).encode()
+
+
+def test_weather_from_the_station():
+    import socket
+    import time
+
+    from command_center import weather
+
+    for bad in (b"", b"[]", b"5", b'{"type": "rapid_wind", "ob": [1, 2, 3]}', b'{"type": "obs_st", "obs": []}', b"\xff", b"[" * 5000,
+                _obs(_7=None), _obs(_7=900), b'{"type": "obs_st", "obs": [[1, 2]]}'):
+        assert weather.read_announcement(bad) is None, bad[:60]
+    assert weather.feels_like(0, 50, 5) < -4 and weather.feels_like(33, 70, 1) > 40 and weather.feels_like(20, 50, 2) == 20
+    db = fresh_db()
+    view = lambda later=0: weather.overview(db.all_meta(), _later(later))
+    assert view() is None
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    stop = threading.Event()
+    weather.Weather(db, port=port).start(stop)
+    assert view()["message"].startswith("Listening") and view(5)["message"] == "Nothing was heard from your Tempest hub."
+    sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for _ in range(50):
+            sender.sendto(b"nonsense", ("127.0.0.1", port))
+            sender.sendto(_obs(), ("127.0.0.1", port))
+            time.sleep(0.1)
+            if view()["current"]:
+                break
+    finally:
+        stop.set()
+        sender.close()
+    assert view()["current"]["temp"] == 22.37 and view()["current"]["humidity"] == 50.26 and not view()["current"]["raining"]
+    assert view(15)["current"] is None  # old weather is not shown as if it were now
+
+
+def test_rain_is_added_up_over_a_day():
+    from command_center import weather
+
+    db = fresh_db()
+    add = lambda ago, rain, serial="": weather.add_reading(db, weather.read_announcement(_obs(ago, _12=rain, _13=1)), serial)
+    total = lambda: json.loads(db.all_meta()["weather_station"])["rain_day"]
+    assert add(60 * 30, 9) and add(60 * 20, 1) and add(2, 0.5) and add(1, 0.25)
+    assert total() == 1.75  # the rain of 30 hours ago is NOT in it
+    assert not add(1, 0.25) and not add(5, 3) and total() == 1.75  # heard twice, or late
+    assert not add(0, 1, "ST-other") and add(0, 1, "st-00000512")
+
+
+def test_forecast_and_its_errors():
+    from command_center import weather
+
+    import time
+    days = [{"day_num": n, "month_num": 1, "conditions": "Clear", "icon": "clear-day", "air_temp_high": 8.4, "air_temp_low": -4.7,
+             "precip_probability": 10} for n in range(1, 11)]
+    now = {"time": int(time.time()), "conditions": "Clear", "icon": "clear-night", "air_temperature": 0.5, "feels_like": -2.0,
+           "relative_humidity": 70, "wind_avg": 1.4, "wind_gust": 2.0, "wind_direction": 200}
+    pages = {"/stations?token=secret0token": (200, json.dumps({"stations": [{"station_id": 77}]}).encode())}
+    server = _pages(pages)
+    path = ("/better_forecast?station_id=77&token=secret0token&units_temp=c&units_wind=mps&units_pressure=mb&units_precip=mm&units_distance=km")
+    pages[path] = (200, json.dumps({"current_conditions": now, "forecast": {"daily": days}}).encode())
+    db = fresh_db()
+    source = weather.Weather(db, token="secret0token", base=server.address)
+    view = lambda later=0: weather.overview(db.all_meta(), _later(later))
+    try:
+        db.set_meta("weather_since", utcnow())
+        source.update()
+        assert view()["current"]["temp"] == 0.5 and view()["current"]["feels"] == -2 and len(view()["days"]) == 6
+        weather.add_reading(db, weather.read_announcement(_obs()))
+        assert view()["current"]["temp"] == 22.37 and view()["conditions"] == "Clear"  # the station itself comes first
+        asked = len(server.asked)
+        source.update()
+        assert len(server.asked) == asked  # not every time
+        for answer, text in (((401, b"{}"), "CC_TEMPEST_TOKEN"), ((302, "/other"), "error 302"), ((200, b"<html>"), "forecast"),
+                             ((200, b'{"forecast": 5}'), "not understood")):
+            pages[path] = answer
+            source._asked_at = 0
+            source.update()
+            error = json.loads(db.all_meta()["weather_forecast"])["error"]
+            assert text in error and "secret0token" not in error, error
+        assert view()["days"] and view(60 * 7)["days"] == []  # the last forecast stays for a few hours
+        assert "secret0token" not in repr(source) and "secret0token" not in json.dumps(db.all_meta())
+    finally:
+        server.shutdown()
+        server.server_close()
+    weather.forget(db)
+    assert view() is None
+
+
+def test_indexers_and_photos():
+    import fake_apps
+
+    from command_center import slides
+
+    db = fresh_db()
+    fake = fake_apps.FakeApps()
+    server = _serve(AppConfig(db=db))
+    view = lambda: json.loads(_request(server, "GET", "/api/home")[1])
+    env = {f"CC_{k}_{w}": v for k in ("PROWLARR", "IMMICH") for w, v in (("KEY", fake_apps.KEY), ("URL", fake.urls[k.lower()]))}
+    try:
+        collector = Collector(db=db, apps=media.load_apps(env))
+        collector._media()
+        collector._slides()
+        assert [(i["name"], i["on"], bool(i["until"])) for i in view()["indexers"]["list"]] == [
+            ("First Index", True, False), ("Second Index", True, True), ("Third Index", False, False)]  # a failure that is over does not count
+        photos = view()["photos"]
+        assert photos["library"] == {"photos": 45904, "videos": 793, "size": 5 * 10**11, "people": 3} and len(photos["slides"]) == 3
+        assert fake.bodies[-1]["visibility"] == "timeline" and "albumIds" not in fake.bodies[-1]  # never archived or locked ones
+        name = photos["slides"][0]["file"]
+        status, body = _request(server, "GET", f"/api/slides/{name}")
+        assert status == 200 and body.startswith(b"\xff\xd8\xff")
+        for bad in ("../test.db", "..%2Ftest.db", "", "nope"):
+            assert _request(server, "GET", f"/api/slides/{bad}")[0] == 404, bad
+        sent = len(fake.bodies)
+        collector._slides()
+        assert len(fake.bodies) == sent  # once an hour
+        # An album, and the photos that are no longer used are deleted.
+        fake.answers["immich"]["/api/search/random"].pop()
+        collector.photo_album = "family"
+        collector._slides()
+        assert fake.bodies[-1]["albumIds"] == ["11111111-aaaa"] and len(list(slides.folder(db).iterdir())) == 2
+        collector.photo_album = "Nothing"
+        collector._slides()
+        assert "no album named Nothing" in view()["photos"]["error"] and len(view()["photos"]["slides"]) == 2
+        # A key that may not see the whole server still counts its own photos.
+        del fake.answers["immich"]["/api/server/statistics"]
+        fake.answers["prowlarr"]["/api/v1/indexer"] = (302, "/login")
+        collector._media()
+        assert view()["photos"]["library"]["photos"] == 12 and view()["photos"]["library"]["people"] is None
+        assert view()["indexers"]["error"] and len(view()["indexers"]["list"]) == 3
+        assert fake_apps.KEY not in json.dumps(view()) and fake_apps.KEY not in json.dumps(db.all_meta())
+        Collector(db=db)._slides()  # Immich was taken out of the settings
+        assert not slides.folder(db).exists() and _request(server, "GET", f"/api/slides/{name}")[0] == 404
+    finally:
+        fake.close()
+        server.shutdown()
+        server.server_close()
+
+
+def test_what_keeps_a_machine_busy():
+    import socket
+
+    from command_center import busy, health
+    from command_center.alerts import note_busy
+
+    if not sys.platform.startswith("linux"):
+        return
+    folder = Path(tempfile.mkdtemp())
+    first, second, own = "a" * 64, "b" * 64, "0::/"
+    asked = []
+
+    def stats(cpu, disk):
+        io = [{"major": m, "minor": 0, "op": op, "value": disk / 2} for m in (8, 9) for op in ("read", "write")]  # a RAID and its drive
+        return {"cpu_stats": {"cpu_usage": {"total_usage": cpu}}, "memory_stats": {"usage": 3e9, "stats": {"inactive_file": 1e9}},
+                "blkio_stats": {"io_service_bytes_recursive": io}}
+
+    where = str(folder / "docker.sock")
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(where)
+    server.listen(20)
+    cores = os.cpu_count() or 1
+
+    def answer():
+        rounds = {}
+        while True:
+            try:
+                conn = server.accept()[0]
+            except OSError:
+                return
+            path = conn.recv(5000).decode().split()[1]
+            asked.append(path)
+            if path == "/containers/json":
+                data = [{"Id": first, "Names": ["/photo-ai"]}, {"Id": second, "Names": ["/quiet"]}, {"Id": "../evil", "Names": ["/x"]}]
+            else:
+                rounds[path] = rounds.get(path, 0) + 1
+                data = stats(rounds[path] * 0.1 * cores * 1e9, rounds[path] * 1e7) if first in path else stats(5, 0)
+            body = json.dumps(data).encode()
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+            conn.close()
+
+    threading.Thread(target=answer, daemon=True).start()
+    try:
+        found = busy.measure(True, 0.2, where=where)
+        task = found["tasks"][0] if found["tasks"][0]["kind"] == "container" else found["tasks"][1]
+        assert task["name"] == "photo-ai" and 15 < task["cpu"] < 51 and task["memory"] == 2e9
+        assert 1e7 < task["disk"] < 5.1e7  # one of the two devices, NOT both added up
+        assert not any("evil" in p for p in asked) and "quiet" not in {t["name"] for t in found["tasks"]}
+        assert busy.measure(True, 0.01, where=str(folder / "nothing"))["tasks"] == []  # no Docker, no crash
+    finally:
+        server.close()
+
+    # Programs of the machine itself, from a made-up /proc.
+    def program(pid, name, group):
+        (folder / str(pid)).mkdir(exist_ok=True)
+        (folder / str(pid) / "comm").write_text(name)
+        (folder / str(pid) / "cgroup").write_text(group)
+        (folder / str(pid) / "stat").write_text(f"{pid} ({name}) S " + "0 " * 10 + "300 200 " + "0 " * 20)
+
+    program(7, "kthreadd", "0::/../..")
+    assert busy.read_programs(folder) is None  # inside a container only its own are visible
+    for row in ((2, "kthreadd", "0::/../.."), (30, "md0_raid (5) x", "0::/../.."), (31, "kworker/3:1", "0::/../.."),
+                (32, "python", f"0::/../{first}"), (33, "python", own)):
+        program(*row)
+    (folder / "self").mkdir()
+    (folder / "self" / "cgroup").write_text(own)
+    names = {p["name"]: p["cpu"] for p in busy.read_programs(folder).values()}
+    assert set(names) == {"kthreadd", "md0_raid (5) x", "kworker"} and names["kworker"] == 500 / os.sysconf("SC_CLK_TCK")
+
+    # A machine that stays busy is mentioned on the Home page, and one that only peaks is not.
+    db = fresh_db()
+    report = lambda cpu: health.clean_report({"name": "NAS", "cpu": cpu, "volumes": [], "busy": {"wait": 5, "tasks": [
+        {"name": "photo-ai\n", "kind": "container", "cpu": 61, "memory": 1, "disk": 2}, {"name": "x", "kind": "odd"}, 5]}})
+    assert report(5)["busy"]["tasks"] == [{"name": "photo-ai", "kind": "container", "cpu": 61, "memory": 1, "disk": 2}]
+    Collector(db=db).announce()
+    texts = lambda: [i["text"] for i in home.overview(db)["items"]]
+    db.save_host(report(95), "local", utcnow())
+    note_busy(db, _later(-40))
+    note_busy(db)
+    assert texts() == ["NAS has been busy for 40 minutes. Most of the work: photo-ai (61%)"] and db.open_alerts() == {}
+    db.save_host(report(20), "local", utcnow())
+    note_busy(db)
+    db.save_host(report(95), "local", utcnow())
+    note_busy(db)
+    assert texts() == []
 
 
 def test_public_ranges_are_refused_without_stopping_the_rest():

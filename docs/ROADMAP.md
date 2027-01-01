@@ -42,12 +42,16 @@
 - Calendar of movie, show and music releases
 - What is playing in Plex
 
-## 0.8.1 (this release)
+## 0.8.1
 - Processor and memory bars for each NAS on the Home page
 
+## 0.9.0 (this release)
+- What is keeping a NAS busy
+- Weather from a Tempest station, and a clock
+- Photo slideshow from Immich, and indexer status from Prowlarr
+
 ## Later
-- Indexer status from Prowlarr, and photo counts from Immich
-- Weather and a clock
+- Graphs of processor, memory and disk over time, and when a disk will be full
 - QR labels for assets
 - Certificate expiry dates
 - Read-only adapters for routers and switches that offer a supported API, verified per model

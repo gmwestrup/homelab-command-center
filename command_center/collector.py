@@ -16,10 +16,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import apps, identity, media, network
+from . import apps, identity, media, network, slides, weather
 from .alerts import (
     Alerter,
     deliver,
+    note_busy,
     update_container_alerts,
     update_device_alerts,
     update_host_alerts,
@@ -117,9 +118,12 @@ class Collector:
     new_device_alerts: bool = True
     oui_table: dict = field(default_factory=dict)
     backup_dir: Path | None = None
+    weather: weather.Weather | None = None
+    photo_album: str = ""
     backup_keep: int = 14
     _media_at: float = 0.0
     _home_at: float = -60.0
+    _health_at: float = -60.0
     _calendar_at: float = 0.0
 
     def _containers(self) -> None:
@@ -183,8 +187,26 @@ class Collector:
         self.db.set_meta("calendar", json.dumps(media.calendar(self.apps, self.db.list_containers(), before)))
         self._calendar_at = time.monotonic()
 
+    def _slides(self) -> None:
+        immich = next((a for a in self.apps if a.kind == "immich"), None)
+        if not immich:
+            slides.forget(self.db)
+            self.db.take_meta("slides_error")
+            return
+        before = json.loads(self.db.all_meta().get("slides") or "{}")
+        if 0 <= time.time() - before.get("at", 0) < 3600 and before.get("album") == self.photo_album:
+            return
+        try:
+            slides.update(self.db, immich, media.find_url(immich, self.db.list_containers()), self.photo_album)
+            error = ""
+        except (media.AppError, OSError) as exc:
+            error = str(exc) if isinstance(exc, media.AppError) else "The photos could not be written to the data folder."
+            print(f"photos: {error}", file=sys.stderr, flush=True)
+        self.db.set_meta("slides_error", error)
+
     def _health(self) -> None:
-        report = read_health(host_name(), self.interval)
+        self._health_at = time.monotonic()
+        report = read_health(host_name(), self.interval, self.docker)
         if report:
             report["address"] = local_address()
             self.db.save_host(report, "local", utcnow())
@@ -216,10 +238,14 @@ class Collector:
         update_warranty_alerts(self.db)
         self._health()
         update_host_alerts(self.db, self.disk_limit)
+        note_busy(self.db)
         self._backup()
         deliver(self.db, self.alerter, self.disk_limit)
         self._calendar()
         self._playing()
+        if self.weather:
+            self.weather.update()
+        self._slides()
         apps.update_icons(self.db)
         self.db.set_meta("collector_at", utcnow())
 
@@ -232,8 +258,9 @@ class Collector:
         # So does an open Home page, but only for this machine and what is playing.
         if self.db.take_meta("request_home") and time.monotonic() - self._home_at > 10:
             self._home_at = time.monotonic()
-            self._health()
             self._playing()
+            if time.monotonic() - self._health_at > 50:  # asking Docker about every container is work too
+                self._health()
         if self.db.take_meta("request_icons"):
             apps.update_icons(self.db)
         if self.db.take_meta("request_alert_test"):
@@ -253,12 +280,16 @@ class Collector:
         self.db.set_meta("scan_error", self.scan_problem)
         self.db.set_meta("scan_sweep", "1" if self.sweep else "0")
         self.db.set_meta("disk_limit", str(self.disk_limit))
+        if not self.weather:
+            weather.forget(self.db)
         self.db.set_meta("alerts_on", "1" if self.alerter else "0")
         self.db.set_meta("collector_at", utcnow())
 
     def run(self, stop: threading.Event | None = None) -> None:
         stop = stop or threading.Event()
         self.announce()
+        if self.weather:
+            self.weather.start(stop)
         next_cycle = 0.0
         while not stop.is_set():
             try:

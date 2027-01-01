@@ -165,15 +165,18 @@ def local_address(toward: str = "192.0.2.1", source_ip: str = "") -> str:
         return ""
 
 
-def read_health(name: str, interval: int) -> dict[str, Any] | None:
+def read_health(name: str, interval: int, docker: bool = False) -> dict[str, Any] | None:
     """A report for this machine, or None where it is not supported (Windows)."""
     if not sys.platform.startswith("linux"):
         return None
+    from .busy import measure  # it uses this module
+
+    busy = measure(docker)
     mem = memory()
     cpu_temp, drive_temp = temperatures()
     uptime = _read(PROC / "uptime").split()
     return clean_report({
-        "name": name, "interval": interval, "cpu": cpu_percent(), "cores": os.cpu_count(),
+        "name": name, "interval": interval, "cpu": busy["cpu"] if busy else cpu_percent(), "busy": busy, "cores": os.cpu_count(),
         "memory_used": mem[0] if mem else None, "memory_total": mem[1] if mem else None,
         "cpu_temp": cpu_temp, "drive_temp": drive_temp,
         "uptime": float(uptime[0]) if uptime else None, "volumes": volumes(),
@@ -212,6 +215,13 @@ def clean_report(data: Any) -> dict[str, Any]:
         "address": address if (address := _text(data.get("address"), 45)) and re.fullmatch(r"[0-9a-fA-F.:]+", address) else "",
         "containers": None,  # None: not read. An empty list: read, and there are none.
     }
+    busy = data.get("busy")
+    report["busy"] = None
+    if isinstance(busy, dict) and isinstance(busy.get("tasks"), list):
+        report["busy"] = {"wait": _number(busy.get("wait"), 0, 100), "tasks": [
+            {"name": _text(t.get("name"), 120), "kind": t["kind"], "cpu": _number(t.get("cpu"), 0, 100) or 0,
+             "memory": _number(t.get("memory"), 0, size), "disk": _number(t.get("disk"), 0, size)}
+            for t in busy["tasks"][:20] if isinstance(t, dict) and t.get("kind") in ("container", "program", "rest")]}
     if isinstance(data.get("containers"), list):
         report["containers"] = [
             {key: _text(row.get(key), limit) for key, limit in CONTAINER_FIELDS.items()}
@@ -258,7 +268,7 @@ def send_report(server: str, token: str, report: dict[str, Any], source_ip: str 
 
 
 def agent_report(server: str, name: str, interval: int, docker: bool, source_ip: str) -> dict[str, Any]:
-    report = read_health(name, interval) or {}
+    report = read_health(name, interval, docker) or {}
     report["address"] = local_address(urlsplit(server).hostname or "", source_ip)
     if docker:
         try:

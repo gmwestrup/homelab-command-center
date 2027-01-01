@@ -8,6 +8,7 @@ services:
     image: ghcr.io/gmwestrup/homelab-command-center:latest
     container_name: command-center-agent
     network_mode: host
+    # pid: host   # optional: also name the programs outside of containers that keep it busy
     command: ["python", "-m", "command_center", "agent"]
     environment:
       CC_SERVER_URL: "${CC_SERVER_URL:?Set CC_SERVER_URL}"

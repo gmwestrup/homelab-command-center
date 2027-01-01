@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import network
+from . import network, weather
 from .alerts import is_late
 from .apps import app_links
 from .collector import collector_is_running
@@ -100,6 +100,14 @@ def attention(db: Database, meta: dict[str, str], view: dict[str, Any], now: dat
     for app in json.loads(meta.get("media") or "{}").get("apps", {}).values():
         if app["error"]:
             add("", app["label"], app["error"], "/downloads")
+    for host in db.list_hosts():
+        since = json.loads(meta.get("busy_since") or "{}").get(host["name"])
+        minutes = _seconds(since, stamp) / 60 if since else 0
+        if minutes >= 15:
+            long = f"{minutes / 60:.0f} hours" if minutes >= 120 else f"{minutes:.0f} minutes"
+            task = next((t for t in (host.get("busy") or {}).get("tasks", []) if t["kind"] != "rest"), None)
+            add("", "NAS", f"{host['name']} has been busy for {long}."
+                + (f" Most of the work: {task['name']} ({task['cpu']:.0f}%)" if task else ""), "/status#nas", since=since)
     moved = [i for i in view["issues"] if i["kind"] == "moved"]
     if len(moved) > 2:
         add("", "Network", f"{len(moved)} devices have moved to another address", "/network")
@@ -118,6 +126,15 @@ def coming_up(meta: dict[str, str], now: datetime) -> list[dict[str, Any]] | Non
     return [e for e in data["events"] if first <= (e.get("at") or e["day"])[:10] <= last][:400]
 
 
+def photo_panel(meta: dict[str, str], media: dict[str, Any] | None) -> dict[str, Any] | None:
+    app = (media or {}).get("apps", {}).get("immich")
+    if not app:
+        return None
+    slides = json.loads(meta.get("slides") or "{}")
+    return {"slides": slides.get("photos", []), "url": app["url"], "library": media.get("library"),
+            "error": app["error"] or meta.get("slides_error", "")}
+
+
 def overview(db: Database, oui_table: dict[str, str] | None = None, now: datetime | None = None) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     meta = db.all_meta()
@@ -128,7 +145,9 @@ def overview(db: Database, oui_table: dict[str, str] | None = None, now: datetim
     hosts = []
     for host in db.list_hosts():
         fullest = max(host["volumes"], key=lambda v: v["percent"], default=None)
-        hosts.append({"name": host["name"], "late": is_late(host, now), "cpu": host["cpu"],
+        hosts.append({"busy": host.get("busy"),
+                      "raid": next((v["raid"]["action"] for v in host["volumes"] if v["raid"] and v["raid"]["action"]), ""),
+                      "name": host["name"], "late": is_late(host, now), "cpu": host["cpu"],
                       "memory": round(100 * host["memory_used"] / host["memory_total"])
                       if host["memory_total"] and host["memory_used"] is not None else None,
                       "disk": {"name": fullest["name"], "percent": fullest["percent"], "free": fullest["free"]} if fullest else None})
@@ -151,5 +170,9 @@ def overview(db: Database, oui_table: dict[str, str] | None = None, now: datetim
         } if downloads else None,
         "playing": json.loads(meta.get("playing") or "null"),
         "coming": coming_up(meta, now),
+        "weather": weather.overview(meta, now),
+        "indexers": {"list": downloads["indexers"], "error": downloads["apps"]["prowlarr"]["error"]}
+        if downloads and "prowlarr" in downloads["apps"] else None,
+        "photos": photo_panel(meta, downloads),
         "reliability": reliability(db, now),
     }

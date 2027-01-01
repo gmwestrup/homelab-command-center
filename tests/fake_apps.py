@@ -108,6 +108,16 @@ def default_answers():
     for kind, rows in CALENDAR.items():
         answers[kind]["calendar"] = rows
     answers["plex"]["/status/sessions"] = SESSIONS
+    answers["prowlarr"] = {
+        "/api/v1/indexer": [{"id": 1, "name": "Second Index", "enable": True}, {"id": 2, "name": "First Index", "enable": True}, {"id": 3, "name": "Third Index", "enable": False}],
+        "/api/v1/indexerstatus": [{"id": 9, "indexerId": 1, "disabledTill": iso(-90)}, {"id": 8, "indexerId": 2, "disabledTill": iso(90)}]}
+    answers["immich"] = {
+        "/api/server/statistics": {"photos": 45904, "videos": 793, "usage": 5 * 10**11, "usageByUser": [{}, {}, {}]},
+        "/api/assets/statistics": {"images": 12, "videos": 3, "total": 15},
+        "/api/albums": [{"id": "11111111-aaaa", "albumName": "Family"}],
+        "/api/search/random": [{"id": f"0000000{n}-aaaa", "localDateTime": f"203{n}-04-01T10:00:00.000Z"} for n in range(1, 4)]}
+    for n in range(1, 4):
+        answers["immich"][f"/api/assets/0000000{n}-aaaa/thumbnail"] = b"\xff\xd8\xff" + bytes([n]) * 50
     return answers
 
 
@@ -116,6 +126,7 @@ class FakeApps:
 
     def __init__(self):
         self.answers, self.requests, self.servers, self.urls = default_answers(), [], [], {}
+        self.bodies = []
         for kind in self.answers:
             server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler(kind))
             threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -182,11 +193,16 @@ class FakeApps:
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
-                body = (answer if isinstance(answer, str) else json.dumps(answer)).encode()
+                body = answer if isinstance(answer, bytes) else (answer if isinstance(answer, str) else json.dumps(answer)).encode()
                 self.send_response(404 if answer is None else 200)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                fake.bodies.append(json.loads(self.rfile.read(length)))
+                self.do_GET()
 
             def log_message(self, *args):
                 pass

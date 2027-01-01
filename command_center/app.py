@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import __version__, apps, home, identity, network, register
+from . import __version__, apps, home, identity, network, register, slides
 from .alerts import is_late, update_container_alerts
 from .backup import backup_bytes
 from .collector import collector_is_running, run_checks
@@ -208,6 +208,9 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 if path == "/api/apps/icon":
                     mime, data = config.db.icon(parse_qs(urlsplit(self.path).query).get("name", [""])[0])
                     return self.send_data(data, mime=mime, picture=True)
+                if path.startswith("/api/slides/"):
+                    mime, data = slides.photo(config.db, path[len("/api/slides/"):])
+                    return self.send_data(data, mime=mime, picture=True)
                 if path == "/api/calendar":
                     return self.send_data(json.loads(config.db.all_meta().get("calendar") or "null"))
                 if path == "/api/history":
@@ -228,6 +231,7 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                     "/": ("home.html", "text/html"),
                     "/home.js": ("home.js", "text/javascript"),
                     "/history.js": ("history.js", "text/javascript"),
+                    "/busy.js": ("busy.js", "text/javascript"),
                     "/calendar": ("calendar.html", "text/html"),
                     "/calendar.js": ("calendar.js", "text/javascript"),
                     "/inventory": ("index.html", "text/html"),

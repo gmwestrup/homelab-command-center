@@ -110,6 +110,7 @@ function hostCard(host) {
   if (host.uptime != null) fact('Running for', duration(host.uptime));
   card.append(facts, ...host.volumes.map(volumeRow));
   if (!host.volumes.length) card.append(el('p', 'No volumes visible. Mount the NAS at /host to see them.', 'sub'));
+  if (host.busy && !host.late) card.append(busyList(host.busy, 8, 1));
   const foot = el('div', null, 'host-foot');
   foot.append(el('span', `Reported ${localTime(host.seen_at)}`, 'sub'));
   if (host.source === 'agent') {

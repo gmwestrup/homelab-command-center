@@ -7,7 +7,7 @@
 
 # Homelab Command Center
 
-![Version](https://img.shields.io/badge/version-0.8.1-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
+![Version](https://img.shields.io/badge/version-0.9.0-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
 
 Know what you own. Know where it is. Know what is running.
 
@@ -17,7 +17,7 @@ One local app for your homelab. It keeps an asset register with lifecycle and wa
 
 ## What it does
 
-- **Home page.** What needs attention, buttons for your apps with their own icons, in your own order and groups, what is playing in Plex, NAS space, downloads and recent outages on one screen.
+- **Home page.** What needs attention, buttons for your apps with their own icons, in your own order and groups, what is playing in Plex, the weather from your Tempest station, photos from Immich, NAS space, downloads and recent outages on one screen.
 - **Asset register.** Add, edit, search and filter technology assets. Track category, status, location, owner, serial, purchase date and warranty end. Asset IDs stay stable across edits.
 - **CSV exchange.** Import and export assets. Rows with malformed dates or unknown categories are reported, not silently dropped. Existing IDs are skipped, never overwritten.
 - **Device review.** Devices come from a router or DHCP CSV, or from an ARP scan of ranges you list. They wait in a review queue. You link each one to an existing asset or create a new asset from it. Scans never create assets by themselves, and an IP address is never used as an identity.
@@ -28,6 +28,7 @@ One local app for your homelab. It keeps an asset register with lifecycle and wa
 - **Calendar.** Release dates of the movies, shows and music you follow, from Radarr, Sonarr and Lidarr.
 - **Downloads.** Follows movies, shows, music and books from request to library, and shows what is stuck and why.
 - **NAS health.** Processor, memory, temperatures, disk space and RAID state for this machine and any other NAS or Linux box.
+- **What is keeping it busy.** Which containers work hardest on each NAS, and a notice when one stays busy.
 - **Alerts.** Tells you through ntfy, Discord or a webhook when a service or container goes down, and when it recovers.
 
 ## How it works
@@ -107,6 +108,8 @@ Each app is optional. Set its key on the collector and it appears on the **Downl
 | Audiobookshelf | `CC_AUDIOBOOKSHELF_KEY` | Settings > API Keys |
 | Calibre | `CC_CALIBRE_LOGIN` | `username:password` of its Content server (Preferences > Sharing over the net) |
 | Calibre-Web, also Automated | `CC_CWA_LOGIN` | `username:password` you sign in with |
+| Prowlarr | `CC_PROWLARR_KEY` | Settings > General > API Key. Shows the indexers on the Home page. |
+| Immich | `CC_IMMICH_KEY` | Account Settings > API Keys. See below for its permissions. |
 | Plex | `CC_PLEX_KEY` | A Plex token. Plex's support site explains how to find it. |
 
 Addresses are found from the container list when `CC_DOCKER=1`, or the app's usual port on this machine is tried. For an app on another machine, or one that lives under a path, set its address: `CC_PLEX_URL=http://192.168.x.20:32400` or `CC_RADARR_URL=http://127.0.0.1:7878/radarr`. Every app has such a `_URL` setting.
@@ -114,6 +117,22 @@ Addresses are found from the container list when `CC_DOCKER=1`, or the app's usu
 The same keys fill the **Calendar** page and **Playing now** on the Home page. Nothing else has to be set.
 
 Command Center only reads. It never starts, retries, deletes or approves anything.
+
+## Photos
+
+With `CC_IMMICH_KEY`, the Home page shows a slideshow of 24 random photos that changes every hour. Archived, hidden and locked photos are never used. Set `CC_IMMICH_ALBUM` to the name of an album to show only that one. This is the better choice when other people can see the screen.
+
+The key needs the permissions `asset.read`, `asset.view` and `asset.statistics`, and `album.read` for an album. An administrator's key with `server.statistics` counts the photos of everyone.
+
+## Weather
+
+Set `CC_TEMPEST=1` to show the weather from a Tempest station. Its hub announces every reading on the network, so this needs no account. The collector must be on the same network, with host networking, and a firewall must let UDP port 50222 in.
+
+For the forecast, create a token at tempestwx.com under Settings > Data Authorizations, and set `CC_TEMPEST_TOKEN`. It uses your first station, or the one with the number in `CC_TEMPEST_STATION`.
+
+## What is keeping a NAS busy
+
+With `CC_DOCKER=1` and access to the Docker socket, the **Home** and **Status** pages list the containers that work hardest. To also name programs outside of containers, such as a VPN or an indexing job of the NAS, add `pid: host` to the collector or agent. It can then see the names of all programs on that machine.
 
 ## Alerts
 
@@ -149,6 +168,10 @@ You get one message when a service or watched device fails two checks in a row, 
 | `CC_ALERT_FORMAT` | `ntfy`, `discord` or `json`. Only needed when it is not recognized. | automatic |
 | `CC_DISK_ALERT_PERCENT` | How full a disk may get before an alert | `95` |
 | `CC_DOWNLOAD_FREE_GB` | Alert when a download or media drive has less free space than this | `50` |
+| `CC_IMMICH_ALBUM` | Show only photos from this album | all photos |
+| `CC_TEMPEST` | `1` shows the weather from a Tempest station on your network | `0` |
+| `CC_TEMPEST_TOKEN` | Adds the forecast | not set |
+| `CC_TEMPEST_STATION`, `CC_TEMPEST_SERIAL` | Which station, when you have more than one: its number for the forecast, and its serial number (`ST-…`) for the readings | the first |
 | `CC_HOST_NAME` | Name shown for this machine | its host name |
 | `CC_AGENT_TOKEN` | Lets other machines report their health here. At least 16 characters. | not set |
 | `CC_SERVER_URL` | On another machine: the address of Command Center | not set |

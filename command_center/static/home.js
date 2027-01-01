@@ -302,7 +302,113 @@ function renderPlaying(playing) {
     })));
 }
 
+// Time and weather. The units follow the language of the browser: only US English uses Fahrenheit.
+const american = navigator.language === 'en-US';
+function showClock() {
+  const now = new Date();
+  $('clock').textContent = now.toLocaleTimeString([], {timeStyle: 'short'});
+  $('date').textContent = now.toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric'});
+}
+showClock();
+setInterval(showClock, 1000);
+
+const degrees = celsius => `${Math.round(american ? celsius * 9 / 5 + 32 : celsius)}°`;
+const weatherMarks = [['clear-night', '🌙'], ['clear', '☀️'], ['partly-cloudy-day', '⛅'], ['partly-cloudy', '☁️'], ['cloudy', '☁️'], ['foggy', '🌫️'],
+  ['possibly-thunder', '⛈️'], ['thunder', '⛈️'], ['possibly-rain', '🌦️'], ['rain', '🌧️'], ['possibly-s', '🌨️'], ['sleet', '🌨️'], ['snow', '❄️'], ['windy', '💨']];
+const weatherMark = icon => (weatherMarks.find(([name]) => icon.startsWith(name)) || ['', ''])[1];
+
+function renderWeather(weather) {
+  $('weather').hidden = !weather;
+  $('forecast').replaceChildren();
+  if (!weather) return;
+  const {current, days} = weather;
+  $('weather-mark').textContent = current?.raining ? '🌧️' : weatherMark(weather.icon);
+  $('temperature').textContent = current ? `${degrees(current.temp)}${american ? 'F' : 'C'}` : '';
+  $('weather-text').textContent = current ? (current.raining ? 'Raining' : weather.conditions) : weather.message;
+  const facts = [];
+  if (current) {
+    if (degrees(current.feels) !== degrees(current.temp)) facts.push(`Feels like ${degrees(current.feels)}`);
+    if (current.humidity != null) facts.push(`Humidity ${Math.round(current.humidity)}%`);
+    if (current.wind != null) {
+      const speed = value => Math.round(american ? value * 2.23694 : value * 3.6);
+      const from = current.direction == null ? '' : ` ${['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(current.direction / 45) % 8]}`;
+      facts.push(speed(current.wind) || speed(current.gust || 0) ? `Wind${from} ${speed(current.wind)}${speed(current.gust || 0) > speed(current.wind) ? ` to ${speed(current.gust)}` : ''} ${american ? 'mph' : 'km/h'}` : 'No wind');
+    }
+    if (current.rain_day) facts.push(`Rain in 24 hours ${american ? `${(current.rain_day / 25.4).toFixed(2)} in` : `${current.rain_day.toFixed(1)} mm`}`);
+  }
+  $('weather-facts').textContent = facts.join(' · ');
+  const today = new Date();
+  const dayName = day => {
+    const [month, number] = day.split('-').map(Number);
+    if (month === today.getMonth() + 1 && number === today.getDate()) return 'Today';
+    const date = new Date(today.getFullYear() + (month < today.getMonth() + 1 ? 1 : 0), month - 1, number);
+    return date.toLocaleDateString([], {weekday: 'short'});
+  };
+  $('forecast').append(...days.slice(0, 4).map(day => {
+    const box = el('div');
+    box.title = day.conditions;
+    box.append(el('small', dayName(day.day)), el('span', weatherMark(day.icon), 'mark'), el('span', [day.high, day.low].map(t => t == null ? '–' : degrees(t)).join(' / ')));
+    if (day.chance >= 20) box.append(el('small', `${Math.round(day.chance)}% chance`));
+    return box;
+  }));
+}
+
+function renderIndexers(indexers) {
+  $('indexers').hidden = !indexers;
+  if (!indexers) return;
+  const list = indexers.list || [];
+  const rows = indexers.error ? [none(`Prowlarr: ${indexers.error}`)] : [];
+  rows.push(...list.map(item => {
+    const row = line(item.name, item.until ? `Failed. Next try ${localTime(item.until)}` : item.on ? '' : 'Switched off');
+    row.append(el('span', null, `status-dot ${item.until ? 'down' : item.on ? 'up' : ''}`));
+    row.title = item.until ? 'Not working' : item.on ? 'Working' : 'Switched off in Prowlarr';
+    return row;
+  }));
+  $('indexer-rows').replaceChildren(...(rows.length ? rows : [none('Prowlarr has no indexers.')]));
+}
+
+// Slideshow
+let slides = [];
+let place = 0;
+let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let photoUrl = '';
+function showSlide() {
+  const photo = slides[place];
+  $('slide').hidden = !photo;
+  $('slide-pause').textContent = paused ? 'Play' : 'Pause';
+  if (!photo) return;
+  $('slide-picture').src = `/api/slides/${photo.file}`;
+  const [year, month, number] = photo.day.split('-').map(Number);
+  const day = year ? new Date(year, month - 1, number).toLocaleDateString([], {dateStyle: 'long'}) : '';
+  $('slide-day').textContent = day;
+  $('slide-picture').alt = day ? `Photo from ${day}` : 'Photo';
+  $('slide').href = browserUrl(`${photoUrl}/photos/${photo.id}`);
+}
+function stepSlide(step) {
+  if (!slides.length) return;
+  place = (place + step + slides.length) % slides.length;
+  showSlide();
+}
+$('slide-next').onclick = () => stepSlide(1);
+$('slide-previous').onclick = () => stepSlide(-1);
+$('slide-pause').onclick = () => { paused = !paused; showSlide(); };
+setInterval(() => { if (!paused && !document.hidden) stepSlide(1); }, 12000);
+
+function renderPhotos(photos) {
+  $('photos').hidden = !photos;
+  if (!photos) return;
+  photoUrl = photos.url.replace(/\/$/, '');
+  if (JSON.stringify(photos.slides) !== JSON.stringify(slides)) { slides = photos.slides; place = 0; showSlide(); }
+  for (const id of ['slide-previous', 'slide-pause', 'slide-next']) $(id).hidden = slides.length < 2;
+  const {library} = photos;
+  const facts = library ? [`${library.photos.toLocaleString()} photos`, `${(library.videos || 0).toLocaleString()} videos`, library.size && size(library.size), library.people && `${library.people} ${library.people === 1 ? 'person' : 'people'}`] : [];
+  $('photos-text').textContent = photos.error ? `Immich: ${photos.error}` : facts.filter(Boolean).join(' · ') || 'Getting the first photos…';
+}
+
 function render(data) {
+  renderWeather(data.weather);
+  renderIndexers(data.indexers);
+  renderPhotos(data.photos);
   if (!editing) { latest = data; renderApps(); }
   renderComing(data.coming);
   renderPlaying(data.playing);
@@ -342,8 +448,10 @@ function render(data) {
     if (host.late) return box;
     if (host.cpu != null) box.append(usage('Processor', host.cpu, 90));
     if (host.memory != null) box.append(usage('Memory', host.memory, 90));
+    if (host.raid) box.append(el('div', `${{resync: 'The RAID is syncing', recover: 'The RAID is rebuilding', check: 'A RAID check is running'}[host.raid] || `RAID: ${host.raid}`}. That keeps the drives busy.`, 'sub busy-note'));
     if (host.disk) box.append(usage('Fullest disk', host.disk.percent, data.disk_limit - 10, data.disk_limit),
       el('div', `${host.disk.name}, ${size(host.disk.free)} free`, 'sub usage-note'));
+    if (host.busy) box.append(busyList(host.busy, 3, 3));
     return box;
   }) : [none('Nothing reported yet.')]));
 

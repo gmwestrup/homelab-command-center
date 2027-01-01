@@ -28,6 +28,8 @@ services:
     container_name: command-center-collector
     # Host networking lets the scan see your real network.
     network_mode: host
+    # Optional: also name the programs outside of containers that keep this machine busy.
+    # pid: host
     command: ["python", "-m", "command_center", "watch"]
     healthcheck:
       disable: true   # it has no web page to check
@@ -56,6 +58,15 @@ services:
       CC_CWA_LOGIN: "${CC_CWA_LOGIN:-}"
       CC_PLEX_KEY: "${CC_PLEX_KEY:-}"
       CC_PLEX_URL: "${CC_PLEX_URL:-}"
+      CC_PROWLARR_KEY: "${CC_PROWLARR_KEY:-}"
+      # Photos on the Home page, all or from one album.
+      CC_IMMICH_KEY: "${CC_IMMICH_KEY:-}"
+      CC_IMMICH_URL: "${CC_IMMICH_URL:-}"
+      CC_IMMICH_ALBUM: "${CC_IMMICH_ALBUM:-}"
+      # Weather from your own Tempest station. The token adds a forecast.
+      CC_TEMPEST: "${CC_TEMPEST:-0}"
+      CC_TEMPEST_TOKEN: "${CC_TEMPEST_TOKEN:-}"
+      CC_TEMPEST_STATION: "${CC_TEMPEST_STATION:-}"
       CC_DOWNLOAD_FREE_GB: "${CC_DOWNLOAD_FREE_GB:-50}"
       PUID: "${PUID:-1000}"
       PGID: "${PGID:-1000}"

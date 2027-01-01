@@ -49,6 +49,8 @@ KINDS = {
     "audiobookshelf": Kind("Audiobookshelf", "CC_AUDIOBOOKSHELF_KEY", 80, r"/audiobookshelf"),
     "calibre": Kind("Calibre", "CC_CALIBRE_LOGIN", 8081, r"/calibre(:|@|$)"),
     "cwa": Kind("Calibre-Web", "CC_CWA_LOGIN", 8083, r"calibre-web"),
+    "prowlarr": Kind("Prowlarr", "CC_PROWLARR_KEY", 9696, r"prowlarr"),
+    "immich": Kind("Immich", "CC_IMMICH_KEY", 2283, r"immich-server"),
 }
 # Outside a container (or with host networking) Audiobookshelf uses another port.
 HOST_PORTS = {"audiobookshelf": 13378}
@@ -114,13 +116,14 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def fetch(app: App, url: str, path: str, params: dict[str, Any] | None = None, timeout: float = 20) -> bytes:
+def fetch(app: App, url: str, path: str, params: dict[str, Any] | None = None, timeout: float = 20,
+          body: dict[str, Any] | None = None) -> bytes:
     """Ask an app something. Raises AppError with a reason that never contains the key."""
     info = KINDS[app.kind]
     headers = {"Accept": "application/json", "User-Agent": "homelab-command-center"}
     handlers: list[Any] = [_NoRedirect()]
     params = dict(params or {})
-    if app.kind in (*ARRS, "seerr"):
+    if app.kind in (*ARRS, "seerr", "prowlarr", "immich"):
         headers["X-Api-Key"] = app.secret
     elif app.kind == "plex":
         headers["X-Plex-Token"] = app.secret
@@ -139,9 +142,12 @@ def fetch(app: App, url: str, path: str, params: dict[str, Any] | None = None, t
     query = "?" + urllib.parse.urlencode(params) if params else ""
     what = "user name or password" if info.secret.endswith("_LOGIN") else "key"
     try:
-        request = urllib.request.Request(url + path + query, headers=headers)
+        if body is not None:  # Immich takes the terms of a search this way
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(url + path + query, headers=headers,
+                                         data=None if body is None else json.dumps(body).encode())
         with urllib.request.build_opener(*handlers).open(request, timeout=timeout) as response:
-            body = response.read(MAX_ANSWER + 1)
+            answer = response.read(MAX_ANSWER + 1)
     except urllib.error.HTTPError as exc:
         exc.close()
         if exc.code in (401, 403):
@@ -158,14 +164,15 @@ def fetch(app: App, url: str, path: str, params: dict[str, Any] | None = None, t
         raise AppError(f"Could not connect ({text or type(reason).__name__}).") from None
     except Exception as exc:
         raise AppError(f"Could not read the answer ({type(exc).__name__}).") from None
-    if len(body) > MAX_ANSWER:
+    if len(answer) > MAX_ANSWER:
         raise AppError("The answer was too large.")
-    return body
+    return answer
 
 
-def fetch_json(app: App, url: str, path: str, params: dict[str, Any] | None = None) -> Any:
+def fetch_json(app: App, url: str, path: str, params: dict[str, Any] | None = None,
+               body: dict[str, Any] | None = None) -> Any:
     try:
-        return json.loads(fetch(app, url, path, params))
+        return json.loads(fetch(app, url, path, params, body=body))
     except ValueError:
         raise AppError("It did not answer as expected. Check the address.") from None
 
@@ -438,13 +445,40 @@ def read_plex(app: App, url: str) -> dict[str, Any]:
     return {"items": [], "recent": recent, "notes": []}
 
 
+def read_prowlarr(app: App, url: str) -> dict[str, Any]:
+    """Which indexers work. Prowlarr leaves one alone for a while after it failed."""
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    resting = {}
+    for row in _records(fetch_json(app, url, "/api/v1/indexerstatus")):
+        until = _when(row.get("disabledTill"))
+        if until > now:
+            resting[row.get("indexerId")] = until
+    indexers = [{"name": _text(i.get("name"), 80) or "Unknown", "on": i.get("enable") is not False, "until": resting.get(i.get("id"), "")}
+                for i in _records(fetch_json(app, url, "/api/v1/indexer"))]
+    return {"items": [], "recent": [], "notes": [], "indexers": sorted(indexers, key=lambda i: i["name"].lower())}
+
+
+def read_immich(app: App, url: str) -> dict[str, Any]:
+    """How many photos and videos: of everyone with an administrator's key, and otherwise of its owner."""
+    try:
+        answer = _obj(fetch_json(app, url, "/api/server/statistics"))
+        count = {"photos": answer.get("photos"), "videos": answer.get("videos"), "size": answer.get("usage"),
+                 "people": len(answer.get("usageByUser") or [])}
+    except AppError:
+        answer = _obj(fetch_json(app, url, "/api/assets/statistics"))
+        count = {"photos": answer.get("images"), "videos": answer.get("videos"), "size": None, "people": None}
+    if count["photos"] is None:
+        raise AppError("It did not answer as expected. Check the address.")
+    return {"items": [], "recent": [], "notes": [], "library": {k: None if v is None else int(_num(v)) for k, v in count.items()}}
+
+
 def read_app(app: App, url: str, titles: dict[str, str]) -> dict[str, Any]:
     if app.kind in ARRS:
         return read_arr(app, url)
     if app.kind == "seerr":
         return read_seerr(app, url, titles)
     return {"sabnzbd": read_sabnzbd, "audiobookshelf": read_audiobookshelf, "calibre": read_calibre,
-            "cwa": read_cwa, "plex": read_plex}[app.kind](app, url)
+            "cwa": read_cwa, "plex": read_plex, "prowlarr": read_prowlarr, "immich": read_immich}[app.kind](app, url)
 
 
 # What is playing now, and what comes out soon -------------------------------------
@@ -595,6 +629,8 @@ def build_snapshot(results: dict[str, dict[str, Any]], apps: dict[str, dict[str,
         "at": stamp, "apps": apps, "items": items, "recent": recent[:80], "folders": list(folders.values()),
         "free_limit": free_limit, "speed": results.get("sabnzbd", {}).get("speed", 0), "paused": paused,
         "newest_books": results.get("cwa", {}).get("newest", []),
+        "indexers": results["prowlarr"]["indexers"] if "prowlarr" in results else before.get("indexers") if "prowlarr" in apps else None,
+        "library": results["immich"]["library"] if "immich" in results else before.get("library") if "immich" in apps else None,
     }
 
 

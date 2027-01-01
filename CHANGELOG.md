@@ -7,6 +7,19 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-31
+
+### Added
+- **Working hardest** on the Home and Status pages: which containers use the most processor, memory and disk on each NAS. With `pid: host` in the stack it also names programs outside of containers.
+- A notice on the Home page when a NAS has been busy for 15 minutes, with what does most of the work, and when a RAID check is running.
+- A clock, and weather from your own Tempest station. The current weather comes straight from the hub on your network. A token adds the forecast.
+- Photo slideshow from Immich, all photos or one album, with photo and video counts.
+- Indexer status from Prowlarr.
+
+### Changed
+- Docker's health check of Command Center runs every 2 minutes, not every 30 seconds, to keep the NAS quieter.
+- The Home page measures this machine every minute while it is open.
+
 ## [0.8.1] - 2026-12-31
 
 ### Added
@@ -146,7 +159,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 - Login uses HTTP Basic over plain HTTP. Use HTTPS in front of it on untrusted networks.
 - The Windows program is not code-signed, so Windows may warn about it the first time.
 
-[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/gmwestrup/homelab-command-center/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.6.0...v0.7.0

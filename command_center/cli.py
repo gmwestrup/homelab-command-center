@@ -19,6 +19,7 @@ from .discovery import DiscoveryError, filter_scope, parse_ip_neigh, parse_live_
 from .health import host_name, run_agent
 from .media import load_apps
 from .network import sweep_targets
+from .weather import Weather
 from .oui import load_oui_csv
 from .services import parse_service_list
 
@@ -99,6 +100,18 @@ def _agent(args: argparse.Namespace) -> int:
     return 0
 
 
+def _weather(db: Database) -> Weather | None:
+    token = os.environ.get("CC_TEMPEST_TOKEN", "").strip()
+    station = os.environ.get("CC_TEMPEST_STATION", "").strip()
+    if not token.isascii() or not token.isprintable():
+        raise ValueError("CC_TEMPEST_TOKEN contains characters that do not belong in a token")
+    if station and not station.isdigit():
+        raise ValueError("CC_TEMPEST_STATION must be the number of the station")
+    if not token and not _env_flag("CC_TEMPEST"):
+        return None
+    return Weather(db, token, station, os.environ.get("CC_TEMPEST_SERIAL", "").strip())
+
+
 def _collector(db: Database, args: argparse.Namespace) -> Collector:
     """Build the collector from the settings. Raises ValueError for a bad setting."""
     db.sync_settings_services({s.name: s.target for s in parse_service_list(args.services)})
@@ -127,6 +140,8 @@ def _collector(db: Database, args: argparse.Namespace) -> Collector:
         oui_table=_load_oui(os.environ.get("CC_OUI_FILE")),
         backup_dir=Path(folder) if (folder := os.environ.get("CC_BACKUP_DIR", "").strip()) else None,
         backup_keep=_backup_keep(),
+        weather=_weather(db),
+        photo_album=os.environ.get("CC_IMMICH_ALBUM", "").strip(),
     )
 
 
