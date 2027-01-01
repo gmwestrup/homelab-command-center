@@ -45,7 +45,7 @@
 ## 0.8.1
 - Processor and memory bars for each NAS on the Home page
 
-## 0.9.0 (this release)
+## 0.9.1 (this release)
 - What is keeping a NAS busy
 - Weather from a Tempest station, and a clock
 - Photo slideshow from Immich, and indexer status from Prowlarr

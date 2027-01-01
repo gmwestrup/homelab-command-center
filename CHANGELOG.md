@@ -7,6 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.1] - 2027-01-01
+
+### Fixed
+- A test of **Working hardest** failed on GitHub, where programs outside of containers are visible. That stopped the release of 0.9.0. The app itself is unchanged.
+
 ## [0.9.0] - 2026-12-31
 
 ### Added
@@ -159,7 +164,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 - Login uses HTTP Basic over plain HTTP. Use HTTPS in front of it on untrusted networks.
 - The Windows program is not code-signed, so Windows may warn about it the first time.
 
-[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/gmwestrup/homelab-command-center/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/gmwestrup/homelab-command-center/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.7.0...v0.8.0
