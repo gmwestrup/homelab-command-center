@@ -21,7 +21,7 @@
 - **Alerts.** Alerts contain service and container names. On a public service such as ntfy.sh, anyone who knows the topic name can read them, so choose a long random one or run your own.
 - **Backups.** They hold everything in the database, including addresses and serial numbers, and are not encrypted. Anyone who can sign in can download one.
 - **Data.** The database holds asset details, serial numbers and device addresses. Keep `data/` out of Git, and out of backups you share.
-- **Scope.** Scan only ranges you own or administer.
+- **Scope.** Scan only ranges you own or administer. Public address ranges are refused.
 
 ## Reporting a vulnerability
 Open a private security advisory on GitHub for this repository, or contact the maintainer directly. Do not post exploit details in a public issue.

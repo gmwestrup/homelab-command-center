@@ -102,10 +102,18 @@ def _agent(args: argparse.Namespace) -> int:
 def _collector(db: Database, args: argparse.Namespace) -> Collector:
     """Build the collector from the settings. Raises ValueError for a bad setting."""
     db.sync_settings_services({s.name: s.target for s in parse_service_list(args.services)})
+    networks, sweep, scan_problem = [], False, ""
+    try:
+        networks = parse_networks(args.networks)
+        sweep = _sweep(networks)
+    except ValueError as exc:
+        # A slip in the range must not stop everything else from being watched.
+        networks, sweep, scan_problem = [], False, f"CC_SCAN_NETWORKS: {exc}"
+        print(f"scan: switched off. {scan_problem}", file=sys.stderr, flush=True)
     return Collector(
         db=db,
         interval=max(30, args.interval),
-        networks=parse_networks(args.networks),
+        networks=networks,
         network_label=args.network,
         docker=args.docker,
         alerter=make_alerter(os.environ.get("CC_ALERT_URL"), os.environ.get("CC_ALERT_TOKEN"),
@@ -113,7 +121,8 @@ def _collector(db: Database, args: argparse.Namespace) -> Collector:
         disk_limit=_disk_limit(),
         apps=load_apps(os.environ),
         free_limit=_free_limit(),
-        sweep=_sweep(parse_networks(args.networks)),
+        sweep=sweep,
+        scan_problem=scan_problem,
         new_device_alerts=os.environ.get("CC_NEW_DEVICE_ALERTS", "").strip() != "0",
         oui_table=_load_oui(os.environ.get("CC_OUI_FILE")),
         backup_dir=Path(folder) if (folder := os.environ.get("CC_BACKUP_DIR", "").strip()) else None,

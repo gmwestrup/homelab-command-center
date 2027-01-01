@@ -11,7 +11,7 @@ import json
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -93,6 +93,14 @@ ADDITIONAL_SQL = (
         first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, is_new INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (network, mac, ip)
     )""",
+    # A confirmed failure of something that is checked: two failed checks in a row or more.
+    """CREATE TABLE IF NOT EXISTS outages (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL, detail TEXT NOT NULL,
+        started_at TEXT NOT NULL, ended_at TEXT
+    )""",
+    "CREATE INDEX IF NOT EXISTS outages_by_name ON outages(name, started_at)",
+    # When checking began, which service_checks forgets after a while.
+    "CREATE TABLE IF NOT EXISTS checked_since (name TEXT PRIMARY KEY, since TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS watched_assets (asset_id TEXT PRIMARY KEY)",
     """CREATE TABLE IF NOT EXISTS link_history (
         id INTEGER PRIMARY KEY,
@@ -140,6 +148,15 @@ class Database:
                 db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             for statement in ADDITIONAL_SQL:
                 db.execute(statement)
+            columns = {r["name"] for r in db.execute("PRAGMA table_info(alert_state)")}
+            for column in ("opened_at", "hidden_until"):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE alert_state ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+            if not db.execute("SELECT 1 FROM meta WHERE key = 'outages_from_checks'").fetchone():
+                # Coming from a version without outages: work them out from the stored checks.
+                for row in db.execute("SELECT name, status, detail, checked_at FROM service_checks ORDER BY id").fetchall():
+                    self._note_outage(db, *row)
+                db.execute("INSERT INTO meta (key, value) VALUES ('outages_from_checks', '1')")
 
     # Service checks ---------------------------------------------------------
 
@@ -151,11 +168,49 @@ class Database:
                 "INSERT INTO service_checks (name, status, detail, checked_at) VALUES (?, ?, ?, ?)",
                 (name, status, detail, checked_at),
             )
+            self._note_outage(db, name, status, detail, checked_at)
             db.execute(
                 "DELETE FROM service_checks WHERE name = ? AND id NOT IN ("
                 "SELECT id FROM service_checks WHERE name = ? ORDER BY id DESC LIMIT ?)",
                 (name, name, SERVICE_HISTORY_LIMIT),
             )
+
+    @staticmethod
+    def _note_outage(db: sqlite3.Connection, name: str, status: str, detail: str, at: str) -> None:
+        """Keep the outage list up to date with one check. A single failure is only a hiccup."""
+        db.execute("INSERT OR IGNORE INTO checked_since (name, since) VALUES (?, ?)", (name, at))
+        key = f"failing:{name}"
+        if status == "up":
+            db.execute("UPDATE outages SET ended_at = ? WHERE name = ? AND ended_at IS NULL", (at, name))
+            db.execute("DELETE FROM meta WHERE key = ?", (key,))
+            return
+        if db.execute("SELECT 1 FROM outages WHERE name = ? AND ended_at IS NULL", (name,)).fetchone():
+            return
+        first = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        if first is None:
+            db.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (key, at))
+            return
+        db.execute("INSERT INTO outages (name, detail, started_at) VALUES (?, ?, ?)", (name, detail, first["value"]))
+        db.execute("DELETE FROM meta WHERE key = ?", (key,))
+        year_ago = (datetime.fromisoformat(at) - timedelta(days=365)).isoformat(timespec="seconds")
+        db.execute("DELETE FROM outages WHERE ended_at < ?", (year_ago,))
+
+    @staticmethod
+    def _forget_checks(db: sqlite3.Connection, name: str) -> None:
+        for table in ("service_checks", "outages", "checked_since"):
+            db.execute(f"DELETE FROM {table} WHERE name = ?", (name,))
+        db.execute("DELETE FROM meta WHERE key = ?", (f"failing:{name}",))
+
+    def outages(self, since: str, name: str | None = None) -> list[dict[str, Any]]:
+        """Outages that lasted into the time after since, newest first."""
+        with self.connect() as db:
+            return [dict(r) for r in db.execute(
+                "SELECT name, detail, started_at, ended_at FROM outages WHERE (ended_at IS NULL OR ended_at > ?) "
+                "AND (? IS NULL OR name = ?) ORDER BY started_at DESC, id DESC", (since, name, name))]
+
+    def checked_since(self) -> dict[str, str]:
+        with self.connect() as db:
+            return {r["name"]: r["since"] for r in db.execute("SELECT name, since FROM checked_since")}
 
     def sync_settings_services(self, targets: dict[str, str]) -> None:
         """Make the 'settings' services match CC_SERVICES. Services added in the page are kept."""
@@ -176,7 +231,7 @@ class Database:
             if db.execute("SELECT 1 FROM services WHERE name = ? COLLATE NOCASE", (name,)).fetchone():
                 raise ValueError(f"There is already a service called {name}")
             # A new service must not inherit the history of an old one with the same name.
-            db.execute("DELETE FROM service_checks WHERE name = ?", (name,))
+            self._forget_checks(db, name)
             db.execute("INSERT INTO services (name, target, source) VALUES (?, ?, 'page')", (name, target))
 
     def remove_service(self, name: str) -> None:
@@ -187,7 +242,7 @@ class Database:
             if row["source"] == "settings":
                 raise ValueError("This service comes from CC_SERVICES. Remove it there.")
             db.execute("DELETE FROM services WHERE name = ?", (name,))
-            db.execute("DELETE FROM service_checks WHERE name = ?", (name,))
+            self._forget_checks(db, name)
             db.execute("DELETE FROM alert_state WHERE key = ?", (f"service:{name}",))
 
     def service_history(self, name: str, limit: int) -> list[dict[str, Any]]:
@@ -231,7 +286,7 @@ class Database:
                                           (asset_id,)).rowcount
                 else:
                     changed += db.execute("DELETE FROM watched_assets WHERE asset_id = ?", (asset_id,)).rowcount
-                    db.execute("DELETE FROM service_checks WHERE name = ?", (f"asset:{asset_id}",))
+                    self._forget_checks(db, f"asset:{asset_id}")
                     db.execute("DELETE FROM alert_state WHERE key = ?", (f"device:{asset_id}",))
         return changed
 
@@ -313,8 +368,14 @@ class Database:
 
     def open_alert(self, key: str, message: str) -> None:
         with self._write_lock, self.connect() as db:
-            db.execute("INSERT INTO alert_state (key, message) VALUES (?, ?) ON CONFLICT(key) DO NOTHING",
-                       (key, message))
+            db.execute("INSERT INTO alert_state (key, message, opened_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING",
+                       (key, message, utcnow()))
+
+    def hide_alert(self, key: str, until: str) -> None:
+        """Leave an open problem off the home page until a time. Empty shows it again."""
+        with self._write_lock, self.connect() as db:
+            if not db.execute("UPDATE alert_state SET hidden_until = ? WHERE key = ?", (until, key)).rowcount:
+                raise KeyError("This is no longer open")
 
     def mark_alert_sent(self, key: str) -> None:
         with self._write_lock, self.connect() as db:

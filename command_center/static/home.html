@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Homelab Command Center</title><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="stylesheet" href="/style.css"><script src="/history.js" defer></script><script src="/home.js" defer></script></head><body>
+<aside><div class="brand"><img class="logo-img" src="/icon.svg" alt="" width="44" height="44"><div><strong>Homelab Command Center</strong><small>Version __VERSION__</small></div></div><nav><a class="active" href="/">Home</a><a href="/inventory#inventory">Asset inventory</a><a href="/inventory#discovery">Device observations</a><a href="/inventory#lifecycle">Lifecycle overview</a><a href="/inventory#exchange">Import / export</a><a href="/network">Network</a><a href="/status">Status</a><a href="/downloads">Downloads</a><a href="/help">Help</a></nav><div class="side-bottom"><small>Your data stays on this device</small></div></aside>
+<main>
+<header><div><p class="eyebrow">OVERVIEW</p><h1>Home</h1><p id="checked" class="muted"></p></div></header>
+<div id="notice" class="notice" role="status" hidden></div>
+<section id="banner" class="banner" role="status" hidden><span id="banner-mark" aria-hidden="true"></span><div><h2 id="banner-title"></h2><p id="banner-text" class="muted"></p></div></section>
+<section class="panel media-panel" id="attention" aria-label="Needs attention" hidden><div id="attention-rows"></div><details id="hidden" class="stopped-list" hidden><summary id="hidden-title"></summary><div id="hidden-rows"></div></details><p id="message" class="feedback" role="status"></p></section>
+<section class="panel media-panel" id="apps" aria-labelledby="apps-title" hidden><div class="panel-head"><div><h2 id="apps-title">Apps</h2><p id="apps-help" class="muted" hidden>Choose the apps to show here.</p></div><button id="edit-apps">Edit</button></div><div id="app-tiles" class="app-tiles"></div></section>
+<section class="metrics five" id="tiles" aria-label="Summary"></section>
+<div class="home-columns">
+<section class="panel" aria-labelledby="nas-title"><div class="panel-head"><h2 id="nas-title">NAS</h2><a href="/status#nas">Details</a></div><div id="hosts" class="home-list"></div></section>
+<section class="panel" id="downloads" aria-labelledby="downloads-title" hidden><div class="panel-head"><h2 id="downloads-title">Downloads</h2><a href="/downloads">Details</a></div><div id="download-rows" class="home-list"></div></section>
+<section class="panel" aria-labelledby="worst-title"><div class="panel-head"><div><h2 id="worst-title">Dropped out most</h2><p class="muted">The last 7 days. Choose one for its history.</p></div></div><div id="worst-rows" class="home-list"></div></section>
+<section class="panel" aria-labelledby="events-title"><div class="panel-head"><div><h2 id="events-title">Latest outages</h2><p class="muted">Services and watched devices.</p></div></div><div id="event-rows" class="home-list"></div></section>
+</div>
+<footer>Homelab Command Center</footer></main></body></html>

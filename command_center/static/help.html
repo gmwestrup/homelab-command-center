@@ -1,16 +1,22 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Help - Homelab Command Center</title><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="stylesheet" href="/style.css"></head><body>
-<aside><div class="brand"><img class="logo-img" src="/icon.svg" alt="" width="44" height="44"><div><strong>Homelab Command Center</strong><small>Version __VERSION__</small></div></div><nav><a href="/#inventory">Asset inventory</a><a href="/#discovery">Device observations</a><a href="/#lifecycle">Lifecycle overview</a><a href="/#exchange">Import / export</a><a href="/network">Network</a><a href="/status">Status</a><a href="/downloads">Downloads</a><a class="active" href="/help">Help</a></nav><div class="side-bottom"><small>Your data stays on this device</small></div></aside>
+<aside><div class="brand"><img class="logo-img" src="/icon.svg" alt="" width="44" height="44"><div><strong>Homelab Command Center</strong><small>Version __VERSION__</small></div></div><nav><a href="/">Home</a><a href="/inventory#inventory">Asset inventory</a><a href="/inventory#discovery">Device observations</a><a href="/inventory#lifecycle">Lifecycle overview</a><a href="/inventory#exchange">Import / export</a><a href="/network">Network</a><a href="/status">Status</a><a href="/downloads">Downloads</a><a class="active" href="/help">Help</a></nav><div class="side-bottom"><small>Your data stays on this device</small></div></aside>
 <main class="help">
 <header><div><p class="eyebrow">GUIDE</p><h1>Help</h1><p class="muted">How to use Homelab Command Center.</p></div><a class="button" href="https://github.com/gmwestrup/homelab-command-center" target="_blank" rel="noopener noreferrer">Project on GitHub</a></header>
 
 <section class="panel"><h2>On this page</h2>
-<ul class="toc"><li><a href="#start">Getting started</a></li><li><a href="#assets">Assets</a></li><li><a href="#devices">Devices found on your network</a></li><li><a href="#network">Network map</a></li><li><a href="#csv">Import and export</a></li><li><a href="#services">Services</a></li><li><a href="#containers">Containers</a></li><li><a href="#nas">NAS health</a></li><li><a href="#watching">Watching devices</a></li><li><a href="#downloads">Downloads</a></li><li><a href="#alerts">Alerts</a></li><li><a href="#settings">Settings</a></li><li><a href="#backup">Back up and update</a></li><li><a href="#problems">Fixing problems</a></li></ul></section>
+<ul class="toc"><li><a href="#start">Getting started</a></li><li><a href="#home">Home page</a></li><li><a href="#assets">Assets</a></li><li><a href="#devices">Devices found on your network</a></li><li><a href="#network">Network map</a></li><li><a href="#csv">Import and export</a></li><li><a href="#services">Services</a></li><li><a href="#containers">Containers</a></li><li><a href="#nas">NAS health</a></li><li><a href="#watching">Watching devices</a></li><li><a href="#history">History</a></li><li><a href="#downloads">Downloads</a></li><li><a href="#alerts">Alerts</a></li><li><a href="#settings">Settings</a></li><li><a href="#backup">Back up and update</a></li><li><a href="#problems">Fixing problems</a></li></ul></section>
 
 <section class="panel" id="start"><h2>Getting started</h2>
 <ol><li>On <a href="/status">Status</a>, choose <strong>Watch all with a port</strong> to start checking your containers, or <strong>+ Add service</strong> for anything else.</li>
-<li>On <a href="/#inventory">Asset inventory</a>, choose <strong>+ Add asset</strong> for the equipment you own: NAS, router, computers, spares.</li>
-<li>On <a href="/#discovery">Device observations</a>, choose <strong>Review</strong> next to each device and say which asset it belongs to.</li>
+<li>On <a href="/inventory#inventory">Asset inventory</a>, choose <strong>+ Add asset</strong> for the equipment you own: NAS, router, computers, spares.</li>
+<li>On <a href="/inventory#discovery">Device observations</a>, choose <strong>Review</strong> next to each device and say which asset it belongs to.</li>
 <li>Set up <a href="#alerts">alerts</a> so you hear about problems without looking.</li></ol></section>
+
+<section class="panel" id="home"><h2>Home page</h2>
+<p><a href="/">Home</a> shows everything that needs attention. Red is a problem, and yellow is something to check when you have time.</p>
+<ul><li><strong>Look</strong> opens the page where you can see more.</li>
+<li><strong>Hide for a week</strong> puts away something you already know about. It comes back by itself after a week if it is still wrong. Alerts are not affected.</li>
+<li><strong>Apps</strong> has a button for each service and connected media app. The dot is green when it is up and red when it is down. Choose <strong>Edit</strong> to pick which ones to show. To add one, add it as a <a href="#services">service</a>.</li></ul></section>
 
 <section class="panel" id="assets"><h2>Assets</h2>
 <p>An asset is a piece of equipment you own. Only the name is required. Add the purchase date and warranty end when you know them: <strong>Warranty attention</strong> counts assets whose warranty has ended or ends within 90 days.</p>
@@ -26,7 +32,7 @@
 
 <section class="panel" id="network"><h2>Network map</h2>
 <p>The <a href="/network">Network</a> page shows every address on your network. Choose one to see who uses it, and since when.</p>
-<ul><li><strong>Online, not identified</strong> is a device without an asset. Link it under <a href="/#discovery">Device observations</a>.</li>
+<ul><li><strong>Online, not identified</strong> is a device without an asset. Link it under <a href="/inventory#discovery">Device observations</a>.</li>
 <li><strong>Not online now</strong> was seen in the last 30 days, or is written on an asset.</li>
 <li><strong>To check</strong> lists devices that moved to another address, and addresses used twice. <strong>Use …</strong> writes the current address on the asset.</li>
 <li><strong>Free</strong> means nothing is recorded and nothing was seen. Your router may still hand it out, so check its DHCP range before you use one.</li></ul>
@@ -52,12 +58,16 @@
 
 <section class="panel" id="watching"><h2>Watching devices</h2>
 <p>Find out when a camera, switch or other device drops off the network.</p>
-<ol><li>On <a href="/#inventory">Asset inventory</a>, choose <strong>Watch</strong> next to an asset.</li>
+<ol><li>On <a href="/inventory#inventory">Asset inventory</a>, choose <strong>Watch</strong> next to an asset.</li>
 <li>To add many at once, filter the list first. For example, choose the category <strong>Security</strong>, then <strong>Watch … shown</strong>.</li>
 <li>They appear under <strong>Devices</strong> on <a href="/status">Status</a>. Offline ones are listed first.</li></ol>
 <p>A device counts as offline after one failed check, and you get an alert after two in a row. If several go offline together, for example because a switch lost power, you get one message for all of them.</p>
 <p>“Another device is using this address” means the router gave the address to something else. Give the device a fixed address in your router, or correct it on the asset.</p>
 <p>Phones, tablets and battery devices sleep to save power, so they often look offline. They are better left unwatched.</p></section>
+
+<section class="panel" id="history"><h2>History</h2>
+<p>On <a href="/status">Status</a>, choose a device, or the bars next to a service, to see when it dropped out and for how long. The Home page lists the ones that dropped out most in the last 7 days.</p>
+<p>An outage counts after two failed checks in a row, and starts at the first one. A single failed check is not counted. History is kept for a year, and begins when you start watching something.</p></section>
 
 <section class="panel" id="nas"><h2>NAS health</h2>
 <p>Shows the processor, memory, temperatures, disk space and RAID state of the machine Command Center runs on. To see every volume, add this line under <code>volumes</code> in the collector:</p>
@@ -114,7 +124,7 @@
 
 <section class="panel" id="backup"><h2>Back up and update</h2>
 <p>Everything is kept in one folder: the one mounted at <code>/app/data</code> in Docker, or <code>%LOCALAPPDATA%\HomelabCommandCenter</code> for the Windows program. </p>
-<p>A copy is made every day in its <code>backups</code> folder, and the last 14 are kept. They are on the same disk, so now and then choose <strong>Download backup</strong> in the <a href="/#exchange">asset inventory</a> and keep the file on another computer. API keys and passwords are not in it. They are in your stack.</p>
+<p>A copy is made every day in its <code>backups</code> folder, and the last 14 are kept. They are on the same disk, so now and then choose <strong>Download backup</strong> in the <a href="/inventory#exchange">asset inventory</a> and keep the file on another computer. API keys and passwords are not in it. They are in your stack.</p>
 <p>To restore a backup, stop the program or stack. In the data folder, rename <code>command-center.db</code>, and delete <code>command-center.db-wal</code> and <code>command-center.db-shm</code> if they are there. Put the backup in its place, name it <code>command-center.db</code>, and start again.</p>
 <p>To update in Portainer, open the stack and choose <strong>Update the stack</strong> with <strong>Re-pull image</strong> switched on. On Windows, download the new program from GitHub. Your data is kept either way.</p>
 <p>Keep this page on your home network. Do not forward its port on your router.</p></section>
@@ -123,6 +133,7 @@
 <dl>
 <dt>A service says down, but it works</dt><dd>Check the address and port. <code>127.0.0.1</code> only works for services on the same machine. If the service is not a web page, use <code>address:port</code> without <code>http://</code>.</dd>
 <dt>“The collector is not running”</dt><dd>In Docker, make sure the <code>command-center-collector</code> container is running, and look at its log.</dd>
+<dt>“… is on the public internet, not your own network”</dt><dd>There is a typing mistake in <code>CC_SCAN_NETWORKS</code>. Home networks start with <code>192.168</code>, <code>10</code>, or <code>172.16</code> to <code>172.31</code>. Nothing is scanned until you correct it.</dd>
 <dt>No devices appear</dt><dd>Set <code>CC_SCAN_NETWORKS</code> to your real network. The collector must use host networking.</dd>
 <dt>No containers appear</dt><dd>Set <code>CC_DOCKER</code> to <code>1</code> and add the <code>docker.sock</code> line to the collector.</dd>
 <dt>“Port is already allocated” when starting</dt><dd>Another app uses that port. Change the left number in the <code>ports</code> line.</dd>

@@ -7,6 +7,20 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-31
+
+### Added
+- Home page: everything that needs attention on one screen, with your NAS boxes, downloads and the latest outages. **Hide for a week** puts away something you already know about.
+- Apps on the Home page: a button for each service and connected media app, with a dot that shows whether it is up. **Edit** hides the ones you do not want.
+- History of each service and watched device: when it dropped out, for how long, and its uptime over 1, 7 and 30 days.
+
+### Changed
+- The asset inventory moved to `/inventory`. Old links still work.
+- A mistake in `CC_SCAN_NETWORKS` no longer stops the collector. Scanning is switched off, and the Home page says why.
+
+### Security
+- Public address ranges are refused, so a typing mistake such as `92.168.1.0/24` can no longer send packets to other people's addresses.
+
 ## [0.6.0] - 2026-12-31
 
 ### Added
@@ -110,7 +124,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 - Login uses HTTP Basic over plain HTTP. Use HTTPS in front of it on untrusted networks.
 - The Windows program is not code-signed, so Windows may warn about it the first time.
 
-[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.3.1...v0.4.0

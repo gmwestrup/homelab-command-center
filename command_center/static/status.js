@@ -123,7 +123,9 @@ function hostCard(host) {
 
 function deviceTile(device) {
   const online = {up: 'online', down: 'offline'}[device.status] || 'waiting';
-  const tile = el('div', null, `tile ${online}`);
+  const tile = el('button', null, `tile ${online}`);
+  tile.type = 'button';
+  tile.onclick = () => showHistory(`asset:${device.id}`);
   tile.title = device.detail || 'Waiting for the first check';
   const place = device.location && !device.name.includes(device.location) ? device.location : device.ip;
   tile.append(el('div', device.name, 'asset-name'),
@@ -139,7 +141,10 @@ function serviceRow(service) {
   const status = el('td');
   status.append(el('span', service.status, `pill ${service.status}`));
   const history = el('td');
-  const bars = el('div', null, 'bars');
+  const bars = el('button', null, 'bars');
+  bars.type = 'button';
+  bars.setAttribute('aria-label', `History of ${service.name}`);
+  bars.onclick = () => showHistory(service.name);
   bars.append(...service.recent.map(result => el('span', null, result)));
   history.append(bars, el('div', service.uptime == null ? 'No checks yet' : `${service.uptime}% up`, 'sub'));
   const actions = el('td');
@@ -312,5 +317,6 @@ $('test-alert').onclick = () => act(async () => {
   if (data.alert_test_result) $('message').textContent = data.alert_test_result;
 });
 
-load();
+// The sections fill in after the page opens, so go to the one in the address again.
+load().then(() => { if (location.hash.length > 1) document.getElementById(location.hash.slice(1))?.scrollIntoView(); });
 setInterval(() => { if (!document.hidden) load(); }, 30000);

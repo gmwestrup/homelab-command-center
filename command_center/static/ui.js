@@ -216,7 +216,7 @@ loadObservations();
 // These menu links lead to parts of this page, so the highlight follows the address.
 function markMenu() {
   const links = [...document.querySelectorAll('aside nav a')];
-  const current = links.find(link => link.hash && link.hash === location.hash) || links[0];
+  const current = links.find(link => link.hash && link.hash === location.hash) || links.find(link => link.hash === '#inventory');
   for (const link of links) link.classList.toggle('active', link === current);
 }
 window.addEventListener('hashchange', markMenu);

@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from command_center import __version__, identity, register  # noqa: E402
 from command_center.app import AppConfig, create_server  # noqa: E402
-from command_center import backup, health, media, network  # noqa: E402
+from command_center import backup, health, home, media, network  # noqa: E402
 from command_center.alerts import host_problems, make_alerter, update_device_alerts, update_host_alerts, update_container_alerts, update_service_alerts, deliver  # noqa: E402
 from command_center.collector import Collector, collector_is_running, run_checks, run_device_checks  # noqa: E402
 from command_center.containers import describe, parse_docker_ps, published_ports  # noqa: E402
@@ -1073,6 +1073,130 @@ def test_backups():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def _at(minutes_ago):
+    return _later(-minutes_ago).isoformat(timespec="seconds")
+
+
+def test_outages_are_counted_and_hiccups_are_not():
+    db = fresh_db()
+    db.add_service("Web", "127.0.0.1:1")
+    for ago, status in ((600, "up"), (500, "down"), (490, "up"), (400, "down"), (390, "down"), (380, "down"), (340, "up"), (60, "down"), (50, "down")):
+        db.record_service_check("Web", status, "test", _at(ago))
+    data = home.history(db, "Web")
+    # The single failure at 500 minutes is a hiccup, NOT an outage. An outage starts at its first failure.
+    assert [(o["started_at"], o["ended_at"]) for o in data["outages"]] == [(_at(60), None), (_at(400), _at(340))]
+    assert data["since"] == _at(600) and data["uptime"]["7"] == 80.0  # 120 of 600 minutes down
+    assert home.reliability(db, _later(0))["worst"][0] == {"name": "Web", "label": "Web", "count": 2, "uptime": 80.0}
+    assert home.uptime([{"started_at": _at(2), "ended_at": _at(1)}], _at(60 * 24 * 7), _later(0), 7) == 99.9
+    try:
+        home.history(db, "asset:nope")
+        raise AssertionError("history of something unknown")
+    except KeyError:
+        pass
+    db.remove_service("Web")
+    assert db.outages("2000") == [] and db.checked_since() == {}
+
+
+def test_outages_are_worked_out_when_upgrading():
+    db = fresh_db()
+    db.add_service("Web", "127.0.0.1:1")
+    for ago, status in ((40, "up"), (30, "down"), (20, "down"), (10, "up")):
+        db.record_service_check("Web", status, "test", _at(ago))
+    with db.connect() as conn:  # as an older version left it
+        conn.execute("DROP TABLE outages")
+        conn.execute("DROP TABLE checked_since")
+        conn.execute("DELETE FROM meta")
+        conn.execute("DROP TABLE alert_state")
+        conn.execute("CREATE TABLE alert_state (key TEXT PRIMARY KEY, message TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0)")
+        conn.execute("INSERT INTO alert_state (key, message) VALUES ('service:Web', 'old')")
+    for _ in range(2):  # and only once
+        db = Database(db.path)
+        assert [(o["started_at"], o["ended_at"]) for o in db.outages("2000")] == [(_at(30), _at(10))]
+    assert db.open_alerts()["service:Web"]["hidden_until"] == ""
+
+
+def test_home_page_says_what_needs_attention():
+    db = fresh_db()
+    Collector(db=db).announce()
+    server = _serve(AppConfig(db=db))
+    try:
+        def view():
+            return json.loads(_request(server, "GET", "/api/home")[1])
+
+        assert view()["items"] == []
+        db.set_meta("scan_networks", json.dumps(["192.0.2.0/24"]))
+        db.add_service("Web", "127.0.0.1:1")
+        db.open_alert("service:Web", "Web is down: test")
+        db.open_alert("warranty:x|2031-01-01", "The warranty for NAS ends")
+        for n in range(1, 5):
+            register.put(db, {"name": f"CAM {n}", "ip": f"192.0.2.{n}", "mac": R(n)})
+        network.record(db, "lan", {(R(n), f"192.0.2.{n + 50}") for n in range(1, 5)} | {(M(9), "192.0.2.99")}, utcnow(), True)
+        items = view()["items"]
+        assert [(i["area"], i["level"]) for i in items] == [("Service", "problem"), ("Warranty", "check"), ("Network", "check")]
+        assert "4 devices have moved" in items[2]["text"]  # one line, NOT four
+        assert view()["network"] == {"online": 5, "unknown": 1}
+        assert _request(server, "POST", "/api/alerts/hide", {"key": "service:Web", "days": 7})[0] == 200
+        assert [i["hidden"] for i in view()["items"]] == [True, False, False] and "service:Web" in db.open_alerts()
+        assert _request(server, "POST", "/api/alerts/hide", {"key": "service:Web", "days": 0})[0] == 200
+        assert not view()["items"][0]["hidden"]
+        assert _request(server, "POST", "/api/alerts/hide", {"key": "service:Web", "days": 9999})[0] == 400
+        assert _request(server, "POST", "/api/alerts/hide", {"key": "service:None", "days": 7})[0] == 404
+        db.set_meta("collector_at", _at(60))
+        assert view()["items"][0]["area"] == "Collector"
+        for path in ("/", "/home.js", "/history.js", "/inventory", "/api/history?name=Web"):
+            assert _request(server, "GET", path)[0] == 200, path
+        assert _request(server, "GET", "/api/history?name=nope")[0] == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_home_apps():
+    db = fresh_db()
+    for name, target in (("Web", "127.0.0.1:8080"), ("Secure", "https://192.0.2.5"), ("Postgres", "127.0.0.1:5432"), ("Path", "http://192.0.2.6:80/app")):
+        db.add_service(name, target)
+    db.record_service_check("Web", "down", "test", utcnow())
+    db.set_meta("media", json.dumps({"apps": {"radarr": {"label": "Radarr", "url": "http://127.0.0.1:7878", "error": ""},
+                                              "sonarr": {"label": "Sonarr", "url": "http://127.0.0.1:8080", "error": ""}}, "items": [], "recent": [], "speed": 0}))
+    server = _serve(AppConfig(db=db))
+    try:
+        apps = lambda: {a["name"]: a for a in json.loads(_request(server, "GET", "/api/home")[1])["apps"]}
+        # A database has no page, and Sonarr here is the same address as Web: NOT listed.
+        assert list(apps()) == ["Path", "Radarr", "Secure", "Web"]
+        assert apps()["Web"]["status"] == "down" and apps()["Web"]["url"] == "http://127.0.0.1:8080"
+        assert _request(server, "POST", "/api/home/apps", {"hidden": ["Web"]})[0] == 200
+        assert [n for n, a in apps().items() if a["hidden"]] == ["Web"]
+        assert _request(server, "POST", "/api/home/apps", {"hidden": "Web"})[0] == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_public_ranges_are_refused_without_stopping_the_rest():
+    import argparse
+
+    from command_center.cli import _collector
+    from command_center.discovery import parse_networks
+
+    for good in ("192.168.1.0/24", "10.0.0.0/24, 172.16.5.0/24", "100.64.0.0/24"):
+        assert parse_networks(good)
+    for bad, hint in (("92.168.1.0/24", "Did you mean 192.168.1.0/24?"), ("8.8.8.0/24", "192.168"), ("172.32.0.0/24", "172.16")):
+        try:
+            parse_networks(bad)
+            raise AssertionError(f"accepted {bad}")
+        except ValueError as exc:
+            assert hint in str(exc), exc
+    db = fresh_db()
+    args = argparse.Namespace(services="Web=127.0.0.1:1", networks="92.168.1.0/24", network="lan", interval=300, docker=False)
+    collector = _collector(db, args)
+    collector.announce()
+    assert collector.networks == [] and len(db.list_services()) == 1  # nothing is scanned, the rest goes on
+    assert any("Did you mean" in i["text"] for i in home.overview(db)["items"])
+    args.networks = "192.168.1.0/24"
+    _collector(db, args).announce()
+    assert home.overview(db)["items"] == []
 
 
 def main() -> int:

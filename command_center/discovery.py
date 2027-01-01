@@ -30,6 +30,7 @@ def normalize_mac(raw: str) -> str:
         raise ValueError(f"invalid MAC address: {raw!r}")
     return mac
 
+SHARED = ipaddress.ip_network("100.64.0.0/10")  # used inside some providers' and VPN networks
 MIN_PREFIXLEN = 16  # refuse scope ranges broader than a /16
 
 WINDOWS_ARP_RE = re.compile(
@@ -55,6 +56,14 @@ def parse_networks(text: str | None) -> list[ipaddress.IPv4Network]:
             raise ValueError(f"{item} is not an IPv4 range; only IPv4 is supported in this release")
         if net.prefixlen < MIN_PREFIXLEN:
             raise ValueError(f"{item} is too broad; use /{MIN_PREFIXLEN} or smaller")
+        if not (net.is_private or net.subnet_of(SHARED)):
+            hint = ""
+            try:  # a lost first digit is an easy slip
+                if ipaddress.ip_network(f"1{item}", strict=False).is_private:
+                    hint = f" Did you mean 1{item}?"
+            except ValueError:
+                pass
+            raise ValueError(f"{item} is on the public internet, not your own network.{hint or ' Home networks start with 192.168, 10, or 172.16 to 172.31.'}")
         networks.append(net)
     return networks
 

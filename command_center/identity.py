@@ -247,7 +247,7 @@ def delete_asset(db: Database, asset_id: str) -> dict[str, bool]:
             record_link(conn, row["id"], "unlinked", asset_id)
         conn.execute("UPDATE observed_interfaces SET asset_id = NULL WHERE asset_id = ?", (asset_id,))
         conn.execute("DELETE FROM watched_assets WHERE asset_id = ?", (asset_id,))
-        conn.execute("DELETE FROM service_checks WHERE name = ?", (f"asset:{asset_id}",))
+        db._forget_checks(conn, f"asset:{asset_id}")
         conn.execute("DELETE FROM alert_state WHERE key = ?", (f"device:{asset_id}",))
         if not conn.execute("DELETE FROM assets WHERE id = ?", (asset_id,)).rowcount:
             raise KeyError("Asset not found")

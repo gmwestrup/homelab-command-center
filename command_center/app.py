@@ -19,9 +19,9 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import __version__, identity, network, register
+from . import __version__, home, identity, network, register
 from .alerts import is_late, update_container_alerts
 from .backup import backup_bytes
 from .collector import collector_is_running, run_checks
@@ -200,6 +200,11 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                     return self.send_data(config.db.list_containers())
                 if path == "/api/watched":
                     return self.send_data([a["id"] for a in config.db.watched_assets()])
+                if path == "/api/home":
+                    return self.send_data(home.overview(config.db, config.oui_table))
+                if path == "/api/history":
+                    name = parse_qs(urlsplit(self.path).query).get("name", [""])[0]
+                    return self.send_data(home.history(config.db, name))
                 if path == "/api/network":
                     return self.send_data(network.overview(config.db, config.oui_table))
                 if path == "/api/backup":
@@ -212,7 +217,10 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 if path == "/api/status":
                     return self.send_data(status_data(config))
                 static_files = {
-                    "/": ("index.html", "text/html"),
+                    "/": ("home.html", "text/html"),
+                    "/home.js": ("home.js", "text/javascript"),
+                    "/history.js": ("history.js", "text/javascript"),
+                    "/inventory": ("index.html", "text/html"),
                     "/style.css": ("style.css", "text/css"),
                     "/help": ("help.html", "text/html"),
                     "/network": ("network.html", "text/html"),
@@ -330,6 +338,19 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 record = json.loads(raw)
                 if not isinstance(record, dict):
                     raise ValueError("JSON object required")
+                if not update and path == "/api/home/apps":
+                    hidden = record.get("hidden")
+                    if not isinstance(hidden, list) or not all(isinstance(n, str) for n in hidden) or len(hidden) > 1000:
+                        raise ValueError("hidden must be a list of names")
+                    home.choose_apps(config.db, hidden)
+                    return self.send_data({"hidden": len(set(hidden))})
+                if not update and path == "/api/alerts/hide":
+                    key, days = record.get("key"), record.get("days")
+                    if not isinstance(key, str) or isinstance(days, bool) or days not in (0, 1, 7, 30):
+                        raise ValueError("Choose a problem, and 0, 1, 7 or 30 days")
+                    until = datetime.now(timezone.utc) + timedelta(days=days)
+                    config.db.hide_alert(key, until.isoformat(timespec="seconds") if days else "")
+                    return self.send_data({"hidden": bool(days)})
                 if not update and path == "/api/network/use-address":
                     ids = record.get("ids")
                     if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids) or len(ids) > 5000:

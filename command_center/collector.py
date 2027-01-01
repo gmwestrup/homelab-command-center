@@ -113,6 +113,7 @@ class Collector:
     apps: list = field(default_factory=list)
     free_limit: float = 50e9
     sweep: bool = False
+    scan_problem: str = ""  # why scanning is off although ranges were given
     new_device_alerts: bool = True
     oui_table: dict = field(default_factory=dict)
     backup_dir: Path | None = None
@@ -212,6 +213,7 @@ class Collector:
         self.db.set_meta("collector_interval", str(self.interval))
         self.db.set_meta("collector_docker", "1" if self.docker else "0")
         self.db.set_meta("scan_networks", json.dumps([str(n) for n in self.networks]))
+        self.db.set_meta("scan_error", self.scan_problem)
         self.db.set_meta("scan_sweep", "1" if self.sweep else "0")
         self.db.set_meta("disk_limit", str(self.disk_limit))
         self.db.set_meta("alerts_on", "1" if self.alerter else "0")

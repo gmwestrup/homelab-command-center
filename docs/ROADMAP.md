@@ -27,12 +27,18 @@
 - Downloads page that follows media from request to library
 - Alerts for stuck downloads and low space, and warranty reminders
 
-## 0.6.0 (this release)
+## 0.6.0
 - Network map with free addresses, conflicts and moved devices
 - Alerts when a new device joins
 - Daily backups, and a button to download one
 
+## 0.7.0 (this release)
+- Home page with everything that needs attention, and buttons for your apps
+- History of when each service and device dropped out
+- Public address ranges are refused
+
 ## Later
+- Your own order and icons for the apps on the Home page
 - QR labels for assets
 - Certificate expiry dates
 - Read-only adapters for routers and switches that offer a supported API, verified per model
@@ -43,4 +49,4 @@
 
 ## Not planned
 - Changing network or container settings from this tool
-- A replacement for a dashboard launcher
+- Widgets and page layouts like those of a full dashboard app
