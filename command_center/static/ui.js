@@ -72,7 +72,7 @@ async function loadObservations() {
       const identity = el('td');
       identity.append(el('div', device.hostname || device.mac, 'asset-name'));
       if (device.hostname) identity.append(el('div', device.mac, 'sub'));
-      const imported = el('td', localTime(device.imported_at));
+      const imported = el('td', localTime(device.seen_at));
       imported.append(el('div', device.source, 'sub'));
       const actions = el('td');
       const review = el('button', device.asset_id ? 'View' : 'Review');

@@ -8,7 +8,7 @@ Keep changes small and tested.
 - A confirmed fact or link is never overwritten by a later import or scan. Only a person can undo a link.
 - Media apps are only read, with GET requests. Their keys never reach the database, a page, an alert or the log.
 - Health reports ask volumes for their size only. They never list or open files.
-- Scans only read the neighbor table or a file. Only assets that a person chose to watch are contacted.
+- Scans only read the neighbor table or a file, unless `CC_SCAN_SWEEP=1`. Nothing outside `CC_SCAN_NETWORKS` is contacted, except assets and services that a person chose to watch.
 - Container code only reads (`docker ps`). It never starts, stops or changes a container.
 - The server never listens on a network address without a password.
 - Demo data is always labeled as sample data.

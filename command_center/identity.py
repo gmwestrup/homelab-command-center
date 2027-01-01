@@ -112,7 +112,9 @@ def observed_devices(db: Database, oui_table: dict[str, str] | None = None) -> l
             for row in conn.execute(
                 """
                 SELECT i.id, i.network, i.mac, i.asset_id, a.name AS asset_name,
-                       o.ip, o.hostname, b.source, b.imported_at
+                       o.ip, o.hostname, b.source, b.imported_at,
+                       COALESCE((SELECT MAX(last_seen) FROM sightings s WHERE s.network = i.network AND s.mac = i.mac),
+                                b.imported_at) AS seen_at
                 FROM observed_interfaces AS i
                 JOIN observations AS o ON o.id = (
                     SELECT id FROM observations WHERE interface_id = i.id ORDER BY id DESC LIMIT 1

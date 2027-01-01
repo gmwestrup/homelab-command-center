@@ -23,12 +23,16 @@
 - Containers on other machines
 - Many problems at once arrive as one alert
 
-## 0.5.0 (this release)
+## 0.5.0
 - Downloads page that follows media from request to library
 - Alerts for stuck downloads and low space, and warranty reminders
 
+## 0.6.0 (this release)
+- Network map with free addresses, conflicts and moved devices
+- Alerts when a new device joins
+- Daily backups, and a button to download one
+
 ## Later
-- Network and IP address records, with VLAN and subnet locations
 - QR labels for assets
 - Certificate expiry dates
 - Read-only adapters for routers and switches that offer a supported API, verified per model

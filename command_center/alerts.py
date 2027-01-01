@@ -197,6 +197,7 @@ def deliver(db: Database, alerter: Alerter | None, disk_limit: float = 95) -> No
 
     problems: list[tuple[str, str]] = []
     reminders: list[tuple[str, str]] = []
+    arrivals: list[tuple[str, str]] = []
     solved: list[tuple[str, str]] = []
     for key, alert in open_alerts.items():
         kind, _, name = key.partition(":")
@@ -209,6 +210,17 @@ def deliver(db: Database, alerter: Alerter | None, disk_limit: float = 95) -> No
             gone = not downloads or (app in media.KINDS and app not in app_errors)
             recovered = key not in stuck
             good_news = f"No longer a problem: {alert['message']}"
+        elif kind == "newdevice":
+            # News, not a problem: told once and then done.
+            if alerter:
+                arrivals.append((key, alert["message"]))
+            else:
+                db.close_alert(key)
+            continue
+        elif kind == "backup":
+            gone = False
+            recovered = not json.loads(db.all_meta().get("backup") or '{"error": ""}')["error"]
+            good_news = "Backups work again"
         elif kind == "warranty":
             # It is a reminder: sent once, and quietly forgotten when the date has passed.
             if key not in warranties:
@@ -237,6 +249,7 @@ def deliver(db: Database, alerter: Alerter | None, disk_limit: float = 95) -> No
             problems.append((key, alert["message"]))
 
     for title, items, finish in (("Problem", problems, db.mark_alert_sent), ("Reminder", reminders, db.mark_alert_sent),
+                                 ("New device on your network", arrivals, db.close_alert),
                                  ("Recovered", solved, db.close_alert)):
         # A group is sent and noted as a whole. Otherwise one at a time, so that a failure
         # halfway does not repeat the ones that got through.

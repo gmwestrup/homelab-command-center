@@ -7,7 +7,7 @@
 
 # Homelab Command Center
 
-![Version](https://img.shields.io/badge/version-0.5.0-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
+![Version](https://img.shields.io/badge/version-0.6.0-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
 
 Know what you own. Know where it is. Know what is running.
 
@@ -21,6 +21,7 @@ One local app for your homelab. It keeps an asset register with lifecycle and wa
 - **CSV exchange.** Import and export assets. Rows with malformed dates or unknown categories are reported, not silently dropped. Existing IDs are skipped, never overwritten.
 - **Device review.** Devices come from a router or DHCP CSV, or from an ARP scan of ranges you list. They wait in a review queue. You link each one to an existing asset or create a new asset from it. Scans never create assets by themselves, and an IP address is never used as an identity.
 - **Status.** Checks web addresses and ports, with recent results and 24-hour uptime. Add services on the page or in the settings. Lists Docker containers with links to open them (read-only, off by default), and watches one with a click.
+- **Network map.** Shows every address: who uses it, what is free, conflicts, and devices that moved. Tells you when a device you have never seen joins.
 - **Device watching.** Shows whether cameras, switches and other equipment are online, even when they ignore ping, and notices when another device has taken over an address.
 - **Downloads.** Follows movies, shows, music and books from request to library, and shows what is stuck and why.
 - **NAS health.** Processor, memory, temperatures, disk space and RAID state for this machine and any other NAS or Linux box.
@@ -75,6 +76,18 @@ To add another NAS, set `CC_AGENT_TOKEN` (16 or more random characters) on Comma
 
 If that machine has two network ports and the log says `timed out`, set `CC_SOURCE_IP` to its other address. Joining the two ports (link aggregation or bonding) is the better long-term fix.
 
+## Network map and new devices
+
+The **Network** page draws the ranges in `CC_SCAN_NETWORKS`. By default a scan only reads which devices this machine talked to recently. Set `CC_SCAN_SWEEP=1` to ask every address in those ranges first, with one empty packet each, so that quiet devices show up too. It covers up to 1,024 addresses. Only use it on networks you own.
+
+After the first scan, you get an alert when a device joins that was never seen before. `CC_NEW_DEVICE_ALERTS=0` turns that off.
+
+## Backups
+
+Command Center copies its own database once a day to a `backups` folder next to it, checks the copy, and keeps the last 14. **Download backup** in the asset inventory gives you a copy right away. Keep one on another machine, because the daily copies are on the same disk.
+
+To restore one: stop the program or stack, rename `command-center.db`, delete `command-center.db-wal` and `command-center.db-shm` if they exist, put the backup in its place under the name `command-center.db`, and start again.
+
 ## Watching devices
 
 In the asset inventory, choose **Watch** next to an asset, or filter the list and choose **Watch … shown**. The collector must be on the same network as the devices, with host networking, as in `compose.yaml`. Devices on other networks are checked by connecting to common ports instead.
@@ -117,6 +130,10 @@ You get one message when a service or watched device fails two checks in a row, 
 | `CC_USERNAME` | Login user name | `admin` |
 | `CC_SERVICES` | `Name=URL` or `Name=host:port`, comma-separated | not set |
 | `CC_SCAN_NETWORKS` | Authorized IPv4 ranges to scan | not set |
+| `CC_SCAN_SWEEP` | `1` asks every address in those ranges, to find quiet devices | `0` |
+| `CC_NEW_DEVICE_ALERTS` | `0` turns off alerts for devices never seen before | `1` |
+| `CC_BACKUP_KEEP` | Daily backups to keep. `0` turns them off. | `14` |
+| `CC_BACKUP_DIR` | Another folder for the backups | `backups` next to the database |
 | `CC_NETWORK_LABEL` | Label for the scanned network | `lan` |
 | `CC_OUI_FILE` | Your own `PREFIX,Vendor` CSV, shown as a vendor suggestion | not set |
 | `CC_DATA_DIR`, `CC_BIND`, `CC_WEB_PORT` | Compose only: data folder, and the address and port the page is published on | `./data`, `127.0.0.1`, `8080` |
@@ -149,7 +166,7 @@ An existing TechInventory database (`data/inventory.sqlite3`) opens unchanged: s
 
 ## Limitations
 
-- IPv4 only for scanning. No active probing yet.
+- IPv4 only for scanning.
 - The Windows `arp -a` parser was tested against sample text, not a live Windows machine.
 - No login accounts or roles yet. The password is one shared login.
 - Login is HTTP Basic over plain HTTP. Use HTTPS in front of it on untrusted networks.

@@ -206,6 +206,8 @@ function render() {
   const notes = [];
   if (!data.collector_running) notes.push('The collector is not running, so nothing is checked automatically.');
   if (data.containers_error) notes.push(`Containers could not be read: ${data.containers_error}`);
+  if (data.backup && data.backup.error) notes.push(data.backup.error);
+  $('backup').textContent = data.backup && data.backup.latest ? `Last backup: ${data.backup.latest}. ${data.backup.count} kept in ${data.backup.folder}` : '';
   $('notice').textContent = notes.join(' ');
   $('notice').hidden = !notes.length;
 

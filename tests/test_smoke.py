@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from command_center import __version__, identity, register  # noqa: E402
 from command_center.app import AppConfig, create_server  # noqa: E402
-from command_center import health, media  # noqa: E402
+from command_center import backup, health, media, network  # noqa: E402
 from command_center.alerts import host_problems, make_alerter, update_device_alerts, update_host_alerts, update_container_alerts, update_service_alerts, deliver  # noqa: E402
 from command_center.collector import Collector, collector_is_running, run_checks, run_device_checks  # noqa: E402
 from command_center.containers import describe, parse_docker_ps, published_ports  # noqa: E402
@@ -906,6 +906,173 @@ def test_warranty_reminder_is_sent_once():
     register.put(db, nas | {"warranty_end": day(400)}, nas["id"])
     deliver(db, alerter)
     assert len(alerter.sent) == 1 and db.open_alerts() == {}
+
+
+def _net(text="192.0.2.0/24"):
+    from command_center.discovery import parse_networks
+    return parse_networks(text)
+
+
+M = "02:00:00:00:00:{:02}".format  # locally administered, as all test addresses are
+R = "00:00:5e:00:53:{:02}".format  # from the range reserved for documentation
+
+
+def test_look_around_sweeps_in_batches_and_skips_routers():
+    asked = []
+
+    def read():
+        lines = [f"192.0.2.{n} dev eth0 lladdr {R(n)} REACHABLE" for n in (5, 200)]
+        lines += [f"192.0.2.{n} dev eth0 lladdr {R(99)} REACHABLE" for n in range(20, 50)]  # proxy ARP
+        lines += ["192.0.2.6 dev eth0 lladdr 00:00:5e:00:53:06 STALE", "198.51.100.1 dev eth1 lladdr 00:00:5e:00:53:07 REACHABLE",
+                  "192.0.2.7 dev eth0 FAILED"]
+        return "\n".join(lines)
+
+    own = lambda: {"192.0.2.1": R(1), "172.17.0.1": R(2)}
+    look = lambda sweep: network.look_around(_net(), sweep, read=read, nudge=asked.append, sleep=lambda s: None, own=own)
+    # An old (STALE) entry, another range and a router answering for 30 addresses must NOT count.
+    assert look(True) == look(False) == {(R(5), "192.0.2.5"), (R(200), "192.0.2.200"), (R(1), "192.0.2.1")}
+    assert max(map(len, asked)) <= network.BATCH and {ip for batch in asked for ip in batch} >= {"192.0.2.1", "192.0.2.254"}
+    assert "192.0.2.0" not in asked[0] and "192.0.2.255" not in asked[-1]
+    try:
+        network.sweep_targets(_net("198.18.0.0/16"))
+        raise AssertionError("accepted a huge range")
+    except ValueError:
+        pass
+    assert len(network.sweep_targets(_net("198.18.0.0/22"))) == 1022
+
+
+def test_new_devices_are_told_once_and_history_stays_small():
+    db, alerter = fresh_db(), FakeAlerter()
+    register.put(db, {"name": "Printer", "mac": R(3)})
+    identity.import_observations(db, {"network": "lan", "source": "Router", "csv": f"mac,ip\n{R(4)},192.0.2.4\n"})
+    here = {(R(1), "192.0.2.1"), (R(2), "192.0.2.2")}
+    collector = Collector(db=db, networks=_net(), network_label="LAN", sweep=True)
+
+    def cycle(pairs):
+        import command_center.collector as module
+        original = module.network.scan
+        module.network.scan = lambda *args: original(*args, look=lambda n, s: pairs)
+        try:
+            collector._scan()
+        finally:
+            module.network.scan = original
+        deliver(db, alerter)
+        return [m for _, m in alerter.sent]
+
+    def stored():
+        with db.connect() as conn:
+            return conn.execute("SELECT COUNT(*) FROM observations").fetchone()[0]
+
+    assert cycle(here) == []  # the first scan only learns what is there
+    assert stored() == 3
+    for _ in range(5):
+        cycle(here)
+        cycle(here - {(R(2), "192.0.2.2")})  # one device comes and goes: nothing new to store
+    assert stored() == 3 and alerter.sent == []
+    # Known from an asset or an earlier import: NOT new. Two addresses on one device: NOT flapping.
+    both = here | {(R(3), "192.0.2.3"), (R(4), "192.0.2.4"), (R(1), "192.0.2.11")}
+    for _ in range(3):
+        cycle(both)
+    assert alerter.sent == [] and stored() == 5
+    told = cycle(both | {(R(50), "192.0.2.50"), (M(60), "192.0.2.60")})
+    assert len(told) == 2 and alerter.sent[0][0] == "New device on your network"
+    assert any("192.0.2.60" in m and "phone" in m for m in told)
+    cycle(both | {(R(50), "192.0.2.51")})
+    assert len(alerter.sent) == 2 and db.open_alerts() == {}
+    collector.new_device_alerts = False
+    cycle({(R(70), "192.0.2.70")})
+    assert len(alerter.sent) == 2
+    collector.new_device_alerts, collector.sweep = True, False
+    cycle({(R(71), "192.0.2.71")})  # a different way of scanning starts with a quiet round
+    assert len(alerter.sent) == 2
+    new = [d["mac"] for e in network.overview(db)["addresses"].values() for d in e["devices"] if d["new"]]
+    assert set(new) == {R(50), M(60), R(70)}
+
+
+def test_network_overview_finds_conflicts_and_moves():
+    db = fresh_db()
+    db.set_meta("scan_networks", json.dumps(["192.0.2.0/24"]))
+    nas = register.put(db, {"name": "NAS", "ip": "192.0.2.10", "mac": f"{R(1)}, {R(2)}"})
+    cam = register.put(db, {"name": "CAM", "ip": "192.0.2.20", "mac": R(3)})
+    bare = register.put(db, {"name": "Bare", "mac": R(4)})
+    for name in ("Twin A", "Twin B"):
+        register.put(db, {"name": name, "ip": "192.0.2.30"})
+    register.put(db, {"name": "Old", "ip": "192.0.2.40", "status": "Retired"})
+    now = utcnow()
+    network.record(db, "lan", {(R(1), "192.0.2.10"), (R(2), "192.0.2.11"), (R(3), "192.0.2.21"), (R(4), "192.0.2.22"),
+                               (R(9), "192.0.2.90"), (R(8), "192.0.2.90")}, now, True)
+    view = network.overview(db)
+    states = {ip.rsplit(".", 1)[1]: e["state"] for ip, e in view["addresses"].items()}
+    assert states == {"10": "online", "11": "online", "20": "offline", "21": "online", "22": "online", "30": "conflict", "90": "conflict"}
+    assert view["blocks"][0]["used"] == 7 and view["blocks"][0]["usable"] == 254
+    # The NAS answers at its own address and at a second one: that is NOT a move.
+    assert {(i["kind"], i.get("asset_id"), i["ip"]) for i in view["issues"]} == {
+        ("duplicate", None, "192.0.2.30"), ("conflict", None, "192.0.2.90"),
+        ("moved", cam["id"], "192.0.2.21"), ("moved", bare["id"], "192.0.2.22")}
+    server = _serve(AppConfig(db=db))
+    try:
+        for path in ("/network", "/network.js", "/api/network"):
+            assert _request(server, "GET", path)[0] == 200
+        assert _request(server, "POST", "/api/network/use-address", {"ids": "x"})[0] == 400
+        answer = _request(server, "POST", "/api/network/use-address", {"ids": [cam["id"], nas["id"], "nope"]})[1]
+        assert json.loads(answer) == {"changed": 1}  # only what really moved
+        assert {a["name"]: a["ip"] for a in register.all_assets(db)}["CAM"] == "192.0.2.21"
+    finally:
+        server.shutdown()
+        server.server_close()
+    later = network.overview(db, now=_later(60 * 24 * 31))
+    assert "192.0.2.90" not in later["addresses"] and later["addresses"]["192.0.2.10"]["state"] == "offline"
+
+
+def test_own_addresses():
+    from types import SimpleNamespace
+    if not sys.platform.startswith("linux"):
+        return
+    net = _tree({"eth0/address": R(1) + "\n", "lo/address": "00:00:00:00:00:00\n"})
+    text = "1: lo    inet 127.0.0.1/8 scope host lo\n2: eth0    inet 192.0.2.1/24 brd 192.0.2.255 scope global eth0\n"
+    assert network.own_addresses(lambda *a, **k: SimpleNamespace(stdout=text), net) == {"192.0.2.1": R(1)}
+
+
+def test_backups():
+    db, alerter = fresh_db(), FakeAlerter()
+    register.put(db, {"name": "Keep me"})
+    folder = Path(TMP) / "backups-test"
+    folder.mkdir()
+    (folder / "command-center-notes.db").write_text("mine")
+    for day in range(1, 6):
+        assert backup.daily_backup(Path(db.path), folder, 3, f"2031-01-0{day}")
+    assert backup.daily_backup(Path(db.path), folder, 3, "2031-01-05") is None
+    assert [p.stem[-2:] for p in backup.list_backups(folder)] == ["03", "04", "05"]
+    assert (folder / "command-center-notes.db").exists()  # not ours: never touched
+    assert [a["name"] for a in register.all_assets(Database(str(folder / "command-center-2031-01-05.db")))] == ["Keep me"]
+
+    blocked = Path(TMP) / "a-file"
+    blocked.write_text("")
+    collector = Collector(db=db, backup_dir=blocked / "inside", backup_keep=3)
+    for _ in range(2):
+        collector._backup()
+        deliver(db, alerter)
+    assert len(alerter.sent) == 1 and "Could not back up" in alerter.sent[0][1]
+    collector.backup_dir = folder
+    collector._backup()
+    deliver(db, alerter)
+    assert alerter.sent[1] == ("Recovered", "Backups work again")
+
+    server = _serve(AppConfig(db=db, password="test-only-password"))
+    try:
+        assert _request(server, "GET", "/api/backup")[0] == 401
+        login = {"Authorization": "Basic " + base64.b64encode(b"admin:test-only-password").decode()}
+        import urllib.request
+        url = f"http://127.0.0.1:{server.server_port}/api/backup"
+        with urllib.request.urlopen(urllib.request.Request(url, headers=login)) as response:
+            body = response.read()
+            assert "attachment" in response.headers["Content-Disposition"]
+        copy = Path(TMP) / "downloaded.db"
+        copy.write_bytes(body)
+        assert len(register.all_assets(Database(str(copy)))) == 1
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def main() -> int:

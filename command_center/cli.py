@@ -18,6 +18,7 @@ from .devices import valid_ips
 from .discovery import DiscoveryError, filter_scope, parse_ip_neigh, parse_live_arp, parse_networks, read_live_arp
 from .health import host_name, run_agent
 from .media import load_apps
+from .network import sweep_targets
 from .oui import load_oui_csv
 from .services import parse_service_list
 
@@ -50,6 +51,20 @@ def _free_limit() -> float:
     if not text.isdigit() or int(text) > 1_000_000:
         raise ValueError("CC_DOWNLOAD_FREE_GB must be a whole number of gigabytes")
     return int(text) * 1e9
+
+
+def _sweep(networks) -> bool:
+    if not _env_flag("CC_SCAN_SWEEP"):
+        return False
+    sweep_targets(networks)  # refuses ranges that are too large
+    return True
+
+
+def _backup_keep() -> int:
+    text = os.environ.get("CC_BACKUP_KEEP", "").strip() or "14"
+    if not text.isdigit() or int(text) > 1000:
+        raise ValueError("CC_BACKUP_KEEP must be a number from 0 to 1000. 0 turns backups off.")
+    return int(text)
 
 
 def _agent_token() -> str:
@@ -98,6 +113,11 @@ def _collector(db: Database, args: argparse.Namespace) -> Collector:
         disk_limit=_disk_limit(),
         apps=load_apps(os.environ),
         free_limit=_free_limit(),
+        sweep=_sweep(parse_networks(args.networks)),
+        new_device_alerts=os.environ.get("CC_NEW_DEVICE_ALERTS", "").strip() != "0",
+        oui_table=_load_oui(os.environ.get("CC_OUI_FILE")),
+        backup_dir=Path(folder) if (folder := os.environ.get("CC_BACKUP_DIR", "").strip()) else None,
+        backup_keep=_backup_keep(),
     )
 
 

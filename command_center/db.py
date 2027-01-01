@@ -87,6 +87,12 @@ ADDITIONAL_SQL = (
     )""",
     # Assets whose presence on the network is checked. Their results are kept in
     # service_checks under the name "asset:<id>".
+    # Where each network device was seen. is_new = 1 when it was never known before.
+    """CREATE TABLE IF NOT EXISTS sightings (
+        network TEXT NOT NULL, mac TEXT NOT NULL, ip TEXT NOT NULL,
+        first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, is_new INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (network, mac, ip)
+    )""",
     "CREATE TABLE IF NOT EXISTS watched_assets (asset_id TEXT PRIMARY KEY)",
     """CREATE TABLE IF NOT EXISTS link_history (
         id INTEGER PRIMARY KEY,

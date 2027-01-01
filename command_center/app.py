@@ -21,8 +21,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from . import __version__, identity, register
+from . import __version__, identity, network, register
 from .alerts import is_late, update_container_alerts
+from .backup import backup_bytes
 from .collector import collector_is_running, run_checks
 from .containers import ContainerError, describe, parse_docker_ps, read_docker_ps
 from .db import Database, utcnow
@@ -72,6 +73,7 @@ def status_data(config: AppConfig) -> dict[str, Any]:
         "collector_at": meta.get("collector_at", ""),
         "hosts": hosts,
         "disk_limit": float(meta.get("disk_limit", 95)),
+        "backup": json.loads(meta.get("backup") or "null"),
         "alerts_on": meta.get("alerts_on") == "1",
         "alert_test_result": meta.get("alert_test_result", ""),
     }
@@ -198,6 +200,11 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                     return self.send_data(config.db.list_containers())
                 if path == "/api/watched":
                     return self.send_data([a["id"] for a in config.db.watched_assets()])
+                if path == "/api/network":
+                    return self.send_data(network.overview(config.db, config.oui_table))
+                if path == "/api/backup":
+                    return self.send_data(backup_bytes(Path(config.db.path)), mime="application/vnd.sqlite3",
+                                          attachment=f"command-center-{datetime.now().date().isoformat()}.db")
                 if path == "/api/media":
                     meta = config.db.all_meta()
                     return self.send_data({"data": json.loads(meta.get("media") or "null"),
@@ -208,6 +215,8 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                     "/": ("index.html", "text/html"),
                     "/style.css": ("style.css", "text/css"),
                     "/help": ("help.html", "text/html"),
+                    "/network": ("network.html", "text/html"),
+                    "/network.js": ("network.js", "text/javascript"),
                     "/downloads": ("downloads.html", "text/html"),
                     "/downloads.js": ("downloads.js", "text/javascript"),
                     "/status": ("status.html", "text/html"),
@@ -321,6 +330,11 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 record = json.loads(raw)
                 if not isinstance(record, dict):
                     raise ValueError("JSON object required")
+                if not update and path == "/api/network/use-address":
+                    ids = record.get("ids")
+                    if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids) or len(ids) > 5000:
+                        raise ValueError("ids must be a list of asset IDs")
+                    return self.send_data({"changed": network.use_current_address(config.db, ids)})
                 if not update and path == "/api/watched":
                     ids = record.get("ids")
                     if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids) or len(ids) > 5000:

@@ -7,6 +7,20 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-31
+
+### Added
+- Network page: a map of every address that shows who uses it, what is free, conflicts, and devices that moved. One click writes the current address on the asset.
+- An alert when a device joins the network that was never seen before.
+- `CC_SCAN_SWEEP=1` asks every address in your ranges, so that quiet devices are found too.
+- Daily backups of Command Center, with the last 14 kept, and a **Download backup** button.
+
+### Changed
+- **Last seen** under Device observations is now updated by every scan.
+
+### Fixed
+- Every time a device came or went, the whole device list was stored again. Only changes are stored now, so the database stays small.
+
 ## [0.5.0] - 2026-12-31
 
 ### Added
@@ -96,7 +110,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 - Login uses HTTP Basic over plain HTTP. Use HTTPS in front of it on untrusted networks.
 - The Windows program is not code-signed, so Windows may warn about it the first time.
 
-[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/gmwestrup/homelab-command-center/compare/v0.3.0...v0.3.1

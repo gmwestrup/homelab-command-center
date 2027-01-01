@@ -6,6 +6,7 @@
 - It connects only to the service addresses you list in `CC_SERVICES` or add on the Status page, and to `CC_ALERT_URL` when you set it. Anyone who can sign in can add an address to check.
 - Service checks accept self-signed certificates. They send no passwords, and only look at whether the service answers.
 - It looks for watched devices at the addresses you recorded: one empty packet each, then a connection attempt to a few common ports if there is no answer. Nothing is sent over the connection.
+- With `CC_SCAN_SWEEP=1`, it sends one empty packet to every address in `CC_SCAN_NETWORKS`, every few minutes. Without it, a scan sends nothing.
 - It reads from the media apps you give it a key for, and sends them nothing but questions. Redirects are not followed, so a key cannot be passed on to another address.
 - It never changes a device, a network setting or a container.
 
@@ -18,6 +19,7 @@
 - **Agent token.** `CC_AGENT_TOKEN` allows only sending health reports. It cannot read or change anything else. It travels unencrypted over plain HTTP, like the password, so do not use the same text for both.
 - **Keys of other apps.** `CC_RADARR_KEY` and the others usually allow full control of that app, even though Command Center only reads. They stay in the collector's settings. They are not stored in the database, shown on a page or printed in the log. Anyone who can see the settings of your containers can read them. Titles of what you download are stored in the database and appear in alerts.
 - **Alerts.** Alerts contain service and container names. On a public service such as ntfy.sh, anyone who knows the topic name can read them, so choose a long random one or run your own.
+- **Backups.** They hold everything in the database, including addresses and serial numbers, and are not encrypted. Anyone who can sign in can download one.
 - **Data.** The database holds asset details, serial numbers and device addresses. Keep `data/` out of Git, and out of backups you share.
 - **Scope.** Scan only ranges you own or administer.
 

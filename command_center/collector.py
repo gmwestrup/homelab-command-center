@@ -7,14 +7,16 @@ database: the page leaves a request, and the collector picks it up within second
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 
-from . import identity, media
+from . import identity, media, network
 from .alerts import (
     Alerter,
     deliver,
@@ -25,10 +27,10 @@ from .alerts import (
     update_service_alerts,
     update_warranty_alerts,
 )
+from .backup import daily_backup, list_backups
 from .containers import ContainerError, parse_docker_ps, read_docker_ps
 from .db import Database, utcnow
 from .devices import Device, check_devices, valid_ips
-from .discovery import DiscoveryError, filter_scope, parse_live_arp, read_live_arp
 from .health import host_name, local_address, read_health
 from .services import check_service, make_spec
 
@@ -110,7 +112,11 @@ class Collector:
     disk_limit: float = 95
     apps: list = field(default_factory=list)
     free_limit: float = 50e9
-    _last_seen: frozenset | None = None
+    sweep: bool = False
+    new_device_alerts: bool = True
+    oui_table: dict = field(default_factory=dict)
+    backup_dir: Path | None = None
+    backup_keep: int = 14
     _media_at: float = 0.0
 
     def _containers(self) -> None:
@@ -126,15 +132,25 @@ class Collector:
         update_container_alerts(self.db, before, rows)
 
     def _scan(self) -> None:
-        """Record a scan only when the set of devices changed, so history stays small."""
+        for device in network.scan(self.db, self.network_label, self.networks, self.sweep, utcnow(), self.oui_table):
+            if self.new_device_alerts:
+                maker = f", {device['maker']}" if device["maker"] else ""
+                self.db.open_alert(f"newdevice:{device['mac']}", f"{device['ip']} ({device['mac']}{maker})")
+
+    def _backup(self) -> None:
+        if not self.backup_keep:
+            return
+        folder = self.backup_dir or Path(self.db.path).parent / "backups"
         try:
-            observations = filter_scope(parse_live_arp(read_live_arp()), self.networks)
-            key = frozenset((o.mac, o.ip) for o in observations if o.mac and o.ip)
-            if key and key != self._last_seen:
-                queue_observations(self.db, self.network_label, observations)
-                self._last_seen = key
-        except (DiscoveryError, ValueError) as exc:
-            print(f"scan: {exc}", file=sys.stderr)
+            daily_backup(Path(self.db.path), folder, self.backup_keep, datetime.now().date().isoformat())
+            error = ""
+        except (OSError, sqlite3.Error) as exc:
+            error = f"Could not back up to {folder}: {getattr(exc, 'strerror', None) or exc}"
+            print(f"backup: {error}", file=sys.stderr, flush=True)
+            self.db.open_alert("backup:daily", error)
+        backups = list_backups(folder)
+        self.db.set_meta("backup", json.dumps({"error": error, "folder": str(folder), "count": len(backups),
+                                               "latest": backups[-1].stem[-10:] if backups else ""}))
 
     def _media(self) -> None:
         if not self.apps:
@@ -172,6 +188,7 @@ class Collector:
             report["address"] = local_address()
             self.db.save_host(report, "local", utcnow())
         update_host_alerts(self.db, self.disk_limit)
+        self._backup()
         deliver(self.db, self.alerter, self.disk_limit)
         self.db.set_meta("collector_at", utcnow())
 
@@ -194,6 +211,8 @@ class Collector:
     def announce(self) -> None:
         self.db.set_meta("collector_interval", str(self.interval))
         self.db.set_meta("collector_docker", "1" if self.docker else "0")
+        self.db.set_meta("scan_networks", json.dumps([str(n) for n in self.networks]))
+        self.db.set_meta("scan_sweep", "1" if self.sweep else "0")
         self.db.set_meta("disk_limit", str(self.disk_limit))
         self.db.set_meta("alerts_on", "1" if self.alerter else "0")
         self.db.set_meta("collector_at", utcnow())
