@@ -37,10 +37,13 @@
 - History of when each service and device dropped out
 - Public address ranges are refused
 
-## 0.8.0 (this release)
+## 0.8.0
 - App icons, and your own order and groups
 - Calendar of movie, show and music releases
 - What is playing in Plex
+
+## 0.8.1 (this release)
+- Processor and memory bars for each NAS on the Home page
 
 ## Later
 - Indexer status from Prowlarr, and photo counts from Immich

@@ -7,6 +7,14 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-31
+
+### Added
+- The Home page shows processor and memory use of each NAS as bars, next to its fullest disk.
+
+### Changed
+- While the Home page is open, the numbers of the machine Command Center runs on are measured again every 30 seconds.
+
 ## [0.8.0] - 2026-12-31
 
 ### Added
@@ -138,7 +146,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 - Login uses HTTP Basic over plain HTTP. Use HTTPS in front of it on untrusted networks.
 - The Windows program is not code-signed, so Windows may warn about it the first time.
 
-[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/gmwestrup/homelab-command-center/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.5.0...v0.6.0

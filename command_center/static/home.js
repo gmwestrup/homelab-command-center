@@ -67,6 +67,17 @@ function line(title, note, onclick) {
   return row;
 }
 
+// A label, a bar and a number. A busy processor or full memory is normal now and then, so those never turn red.
+function usage(label, percent, high, full = Infinity) {
+  const row = el('div', null, 'usage');
+  const bar = el('div', null, 'meter');
+  const fill = el('span', null, percent >= full ? 'full' : percent >= high ? 'high' : '');
+  fill.style.width = `${percent}%`;
+  bar.append(fill);
+  row.append(el('span', label, 'sub'), bar, el('span', `${Math.round(percent)}%`, 'usage-number'));
+  return row;
+}
+
 const none = text => el('p', text, 'muted home-none');
 
 let latest = null;
@@ -327,16 +338,12 @@ function render(data) {
 
   $('hosts').replaceChildren(...(data.hosts.length ? data.hosts.map(host => {
     const box = el('div', null, 'home-host');
-    const facts = host.late ? 'Not reporting' : [host.cpu != null && `Processor ${Math.round(host.cpu)}%`, host.memory != null && `Memory ${host.memory}%`].filter(Boolean).join(' · ');
-    box.append(line(host.name, facts));
-    if (host.disk) {
-      const {percent} = host.disk;
-      const bar = el('div', null, 'meter');
-      const fill = el('span', null, percent >= data.disk_limit ? 'full' : percent >= data.disk_limit - 10 ? 'high' : '');
-      fill.style.width = `${percent}%`;
-      bar.append(fill);
-      box.append(bar, el('div', `Fullest disk: ${host.disk.name}, ${Math.round(percent)}% used, ${size(host.disk.free)} free`, 'sub'));
-    }
+    box.append(line(host.name, host.late ? 'Not reporting' : ''));
+    if (host.late) return box;
+    if (host.cpu != null) box.append(usage('Processor', host.cpu, 90));
+    if (host.memory != null) box.append(usage('Memory', host.memory, 90));
+    if (host.disk) box.append(usage('Fullest disk', host.disk.percent, data.disk_limit - 10, data.disk_limit),
+      el('div', `${host.disk.name}, ${size(host.disk.free)} free`, 'sub usage-note'));
     return box;
   }) : [none('Nothing reported yet.')]));
 
@@ -369,12 +376,11 @@ async function load() {
   }
 }
 
-// The collector asks Plex within seconds, and the next look shows the answer.
+// The collector measures this machine and asks Plex within seconds, and the next look shows the result.
 async function refresh() {
   if (document.hidden) return;
   await load();
-  if (!latest?.playing) return;
-  try { await post('/api/playing/refresh', {}); } catch { return; }
+  try { await post('/api/home/refresh', {}); } catch { return; }
   setTimeout(load, 5000);
 }
 refresh();

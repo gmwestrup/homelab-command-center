@@ -119,7 +119,7 @@ class Collector:
     backup_dir: Path | None = None
     backup_keep: int = 14
     _media_at: float = 0.0
-    _playing_at: float = 0.0
+    _home_at: float = -60.0
     _calendar_at: float = 0.0
 
     def _containers(self) -> None:
@@ -183,6 +183,12 @@ class Collector:
         self.db.set_meta("calendar", json.dumps(media.calendar(self.apps, self.db.list_containers(), before)))
         self._calendar_at = time.monotonic()
 
+    def _health(self) -> None:
+        report = read_health(host_name(), self.interval)
+        if report:
+            report["address"] = local_address()
+            self.db.save_host(report, "local", utcnow())
+
     def _playing(self) -> None:
         plex = next((a for a in self.apps if a.kind == "plex"), None)
         if not plex:
@@ -193,7 +199,6 @@ class Collector:
         except media.AppError as exc:
             data = {"items": [], "error": str(exc)}
         self.db.set_meta("playing", json.dumps(data | {"at": utcnow()}))
-        self._playing_at = time.monotonic()
 
     def cycle(self, scan: bool = True) -> None:
         for row in run_checks(self.db):
@@ -209,10 +214,7 @@ class Collector:
         self._media()
         update_media_alerts(self.db)
         update_warranty_alerts(self.db)
-        report = read_health(host_name(), self.interval)
-        if report:
-            report["address"] = local_address()
-            self.db.save_host(report, "local", utcnow())
+        self._health()
         update_host_alerts(self.db, self.disk_limit)
         self._backup()
         deliver(self.db, self.alerter, self.disk_limit)
@@ -227,8 +229,10 @@ class Collector:
         # An open Downloads page asks for fresh numbers. Alerts stay with the regular cycle.
         if self.db.take_meta("request_media") and time.monotonic() - self._media_at > 10:
             self._media()
-        # So does an open Home page, but only for what is playing.
-        if self.db.take_meta("request_playing") and time.monotonic() - self._playing_at > 10:
+        # So does an open Home page, but only for this machine and what is playing.
+        if self.db.take_meta("request_home") and time.monotonic() - self._home_at > 10:
+            self._home_at = time.monotonic()
+            self._health()
             self._playing()
         if self.db.take_meta("request_icons"):
             apps.update_icons(self.db)

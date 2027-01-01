@@ -1328,7 +1328,11 @@ def test_calendar_and_what_is_playing():
         collector._playing()
         assert {e["app"] for e in get("/api/calendar")["events"]} == {"radarr", "lidarr"}
         assert get("/api/home")["playing"]["error"] and fake_apps.KEY not in json.dumps(db.all_meta())
-        assert _request(server, "POST", "/api/playing/refresh", {})[0] == 202 and db.take_meta("request_playing")
+        assert _request(server, "POST", "/api/home/refresh", {})[0] == 202
+        fake.requests.clear()
+        collector._requests()  # an open Home page gets fresh numbers, without asking every app
+        assert {r[0] for r in fake.requests} == {"plex"} and not db.take_meta("request_home")
+        assert not Path("/proc/stat").exists() or any(h["source"] == "local" for h in db.list_hosts())
         assert _request(server, "GET", "/calendar")[0] == 200 and _request(server, "GET", "/calendar.js")[0] == 200
     finally:
         fake.close()

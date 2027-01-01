@@ -80,6 +80,7 @@
 <p>Shows the processor, memory, temperatures, disk space and RAID state of the machine Command Center runs on. To see every volume, add this line under <code>volumes</code> in the collector:</p>
 <pre>- /:/host:ro</pre>
 <p>It is read-only. Command Center asks each volume only for its size and free space, and opens no files on it. Drive temperatures appear only when the NAS makes them available to Linux.</p>
+<p>The <a href="/">Home</a> page shows processor, memory and the fullest disk of each NAS. This machine is measured every 30 seconds while that page is open. Another NAS reports every 5 minutes. To see it sooner, set <code>CC_WATCH_INTERVAL</code> to <code>60</code> on that NAS.</p>
 <h3>Add another NAS</h3>
 <ol><li>Think of a long random text of at least 16 characters. This is the token.</li>
 <li>On Command Center, add <code>CC_AGENT_TOKEN</code> with that text to the <code>web</code> part of the stack, and update it.</li>

@@ -318,8 +318,8 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 if not update and path == "/api/media/refresh":
                     config.db.set_meta("request_media", "1")
                     return self.send_data({"queued": True}, 202)
-                if not update and path == "/api/playing/refresh":
-                    config.db.set_meta("request_playing", "1")
+                if not update and path == "/api/home/refresh":
+                    config.db.set_meta("request_home", "1")
                     return self.send_data({"queued": True}, 202)
                 if not update and path == "/api/alerts/test":
                     if not collector_is_running(config.db.all_meta()):
