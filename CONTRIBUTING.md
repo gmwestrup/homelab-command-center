@@ -7,7 +7,7 @@ Keep changes small and tested.
 - An IP address is never used as a permanent identity.
 - A confirmed fact or link is never overwritten by a later import or scan. Only a person can undo a link.
 - Health reports ask volumes for their size only. They never list or open files.
-- Scans only read the neighbor table or a file. They never send packets to hosts outside the listed ranges.
+- Scans only read the neighbor table or a file. Only assets that a person chose to watch are contacted.
 - Container code only reads (`docker ps`). It never starts, stops or changes a container.
 - The server never listens on a network address without a password.
 - Demo data is always labeled as sample data.

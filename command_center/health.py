@@ -8,6 +8,8 @@ size and free space of the volume are asked for.
 
 from __future__ import annotations
 
+import functools
+import http.client
 import json
 import os
 import re
@@ -18,11 +20,15 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+
+from .containers import ContainerError, parse_docker_ps, read_docker_ps
 
 REAL_FILESYSTEMS = {"ext2", "ext3", "ext4", "btrfs", "xfs", "zfs", "f2fs", "ntfs", "ntfs3", "fuseblk", "exfat", "vfat", "ufsd"}
 MIN_VOLUME = 16 * 10**9  # smaller ones are system partitions
 CPU_SENSORS = ("coretemp", "k10temp", "zenpower", "cpu_thermal", "soc_thermal")
 DRIVE_SENSORS = ("drivetemp", "nvme")
+CONTAINER_FIELDS = {"name": 120, "image": 300, "state": 20, "status": 120, "ports": 1000}
 PROC, SYS = Path("/proc"), Path("/sys")
 
 
@@ -147,6 +153,18 @@ def host_name() -> str:
     return name[:60]
 
 
+def local_address(toward: str = "192.0.2.1", source_ip: str = "") -> str:
+    """The address this machine uses to reach another one. Nothing is sent."""
+    if source_ip:
+        return source_ip
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect((toward, 9))
+            return sock.getsockname()[0]
+    except OSError:
+        return ""
+
+
 def read_health(name: str, interval: int) -> dict[str, Any] | None:
     """A report for this machine, or None where it is not supported (Windows)."""
     if not sys.platform.startswith("linux"):
@@ -176,7 +194,7 @@ def clean_report(data: Any) -> dict[str, Any]:
     """Keep only the expected fields with sensible values. Reports arrive over the network."""
     if not isinstance(data, dict) or not isinstance(data.get("volumes", []), list):
         raise ValueError("Not a health report")
-    name = _text(data.get("name"), 60)
+    name = _text(data.get("name"), 60).replace("|", "/")
     if not name:
         raise ValueError("The report has no machine name")
     size = 10**18
@@ -191,11 +209,18 @@ def clean_report(data: Any) -> dict[str, Any]:
         "drive_temp": _number(data.get("drive_temp"), -50, 200),
         "uptime": _number(data.get("uptime"), 0, 10**10),
         "volumes": [],
+        "address": address if (address := _text(data.get("address"), 45)) and re.fullmatch(r"[0-9a-fA-F.:]+", address) else "",
+        "containers": None,  # None: not read. An empty list: read, and there are none.
     }
+    if isinstance(data.get("containers"), list):
+        report["containers"] = [
+            {key: _text(row.get(key), limit) for key, limit in CONTAINER_FIELDS.items()}
+            for row in data["containers"][:300] if isinstance(row, dict) and _text(row.get("name"), 120)
+        ]
     for volume in data.get("volumes", [])[:64]:
         if not isinstance(volume, dict):
             continue
-        entry = {"name": _text(volume.get("name"), 60), "percent": _number(volume.get("percent"), 0, 100)}
+        entry = {"name": _text(volume.get("name"), 60).replace("|", "/"), "percent": _number(volume.get("percent"), 0, 100)}
         entry.update({key: _number(volume.get(key), 0, size) for key in ("total", "used", "free")})
         if not entry["name"] or None in entry.values():
             continue
@@ -209,28 +234,59 @@ def clean_report(data: Any) -> dict[str, Any]:
     return report
 
 
-def send_report(server: str, token: str, report: dict[str, Any]) -> None:
+def _opener(source_ip: str) -> urllib.request.OpenerDirector:
+    """Opens connections from one of this machine's own addresses."""
+    source = {"source_address": (source_ip, 0)} if source_ip else {}
+
+    class Http(urllib.request.HTTPHandler):
+        def http_open(self, request):
+            return self.do_open(functools.partial(http.client.HTTPConnection, **source), request)
+
+    class Https(urllib.request.HTTPSHandler):
+        def https_open(self, request):
+            return self.do_open(functools.partial(http.client.HTTPSConnection, **source), request)
+
+    return urllib.request.build_opener(Http, Https)
+
+
+def send_report(server: str, token: str, report: dict[str, Any], source_ip: str = "") -> None:
     request = urllib.request.Request(
         server.rstrip("/") + "/api/agent/report", data=json.dumps(report).encode(), method="POST",
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
-    with urllib.request.urlopen(request, timeout=15):
+    with _opener(source_ip).open(request, timeout=15):
         pass
 
 
-def run_agent(server: str, token: str, name: str, interval: int) -> None:
+def agent_report(server: str, name: str, interval: int, docker: bool, source_ip: str) -> dict[str, Any]:
+    report = read_health(name, interval) or {}
+    report["address"] = local_address(urlsplit(server).hostname or "", source_ip)
+    if docker:
+        try:
+            report["containers"] = [{key: row[key] for key in CONTAINER_FIELDS}
+                                    for row in parse_docker_ps(read_docker_ps())]
+        except ContainerError as exc:
+            print(f"containers: {exc}", file=sys.stderr, flush=True)
+    return report
+
+
+def run_agent(server: str, token: str, name: str, interval: int, docker: bool = False, source_ip: str = "") -> None:
     """Send this machine's health to Command Center until stopped."""
     working = None
     while True:
         problem = ""
         try:
-            send_report(server, token, read_health(name, interval) or {})
+            send_report(server, token, agent_report(server, name, interval, docker, source_ip), source_ip)
         except urllib.error.HTTPError as exc:
             exc.close()
             problem = {401: "the token does not match CC_AGENT_TOKEN on Command Center",
                        403: "CC_AGENT_TOKEN is not set on Command Center",
                        404: "Command Center is older than 0.3.0"}.get(exc.code, f"HTTP {exc.code}")
         except (OSError, ValueError) as exc:
-            problem = str(getattr(exc, "reason", None) or exc)
+            reason = getattr(exc, "reason", None) or exc
+            problem = str(reason)
+            if isinstance(reason, TimeoutError):
+                problem += (f" (no answer from {server}). If this machine has two network ports, "
+                            "set CC_SOURCE_IP to its other address")
         if problem:
             print(f"could not report: {problem}", file=sys.stderr, flush=True)
         elif not working:

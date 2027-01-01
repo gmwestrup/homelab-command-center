@@ -1,4 +1,4 @@
-"""Alerts when a service, container or NAS has a problem, and when it recovers.
+"""Alerts when a service, device, container or NAS has a problem, and when it recovers.
 
 CC_ALERT_URL is where alerts are sent. Three formats are understood:
   - an ntfy topic, for example https://ntfy.sh/your-secret-topic (the default)
@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 from .db import Database
 
+GROUP_OVER = 3  # more new alerts than this at once are sent as one message
 DOWN_CHECKS = 2  # failed checks in a row before an alert, so one hiccup stays quiet
 
 
@@ -78,13 +79,25 @@ def container_problem(row: dict[str, str]) -> str:
     return ""
 
 
-def update_container_alerts(db: Database, before: list[dict[str, str]], after: list[dict[str, str]]) -> None:
+def update_container_alerts(db: Database, before: list[dict[str, str]], after: list[dict[str, str]],
+                            host: str = "") -> None:
     """Open an alert only for a container that was fine in the last snapshot."""
     was_fine = {r["name"] for r in before if r["state"] == "running" and not container_problem(r)}
     for row in after:
         problem = container_problem(row)
         if problem and row["name"] in was_fine:
-            db.open_alert(f"container:{row['name']}", f"Container {row['name']} {problem}")
+            where = f" on {host}" if host else ""
+            key = f"{host}|{row['name']}" if host else row["name"]
+            db.open_alert(f"container:{key}", f"Container {row['name']}{where} {problem}")
+
+
+def update_device_alerts(db: Database) -> None:
+    open_keys = db.open_alerts()
+    for asset in db.watched_assets():
+        key = f"device:{asset['id']}"
+        history = db.service_history(f"asset:{asset['id']}", DOWN_CHECKS)
+        if key not in open_keys and len(history) == DOWN_CHECKS and all(h["status"] == "down" for h in history):
+            db.open_alert(key, f"{asset['name']} is offline: {history[0]['detail']}")
 
 
 def is_late(host: dict, now: datetime | None = None) -> bool:
@@ -121,40 +134,70 @@ def update_host_alerts(db: Database, disk_limit: float) -> None:
             db.open_alert(key, message)
 
 
-def _recovered(db: Database, key: str, containers: dict[str, dict[str, str]]) -> bool:
-    kind, _, name = key.partition(":")
-    if kind == "service":
-        history = db.service_history(name, 1)
-        return bool(history) and history[0]["status"] == "up"
-    row = containers.get(name)
-    return row is not None and row["state"] == "running" and not container_problem(row)
+def _last_is_up(db: Database, name: str) -> bool:
+    history = db.service_history(name, 1)
+    return bool(history) and history[0]["status"] == "up"
+
+
+def _send_all(alerter: Alerter, title: str, messages: list[str]) -> None:
+    """A few messages go out one by one. Many at once, as when a switch fails, go out as one."""
+    if len(messages) > GROUP_OVER:
+        shown = messages[:25] + ([f"and {len(messages) - 25} more"] if len(messages) > 25 else [])
+        alerter.send(f"{title} ({len(messages)})", "\n".join(shown))
+        return
+    for message in messages:
+        alerter.send(title, message)
 
 
 def deliver(db: Database, alerter: Alerter | None, disk_limit: float = 95) -> None:
     """Send new problems and recoveries. Anything that cannot be sent is tried again next time."""
+    hosts = db.list_hosts()
     containers = {r["name"]: r for r in db.list_containers()}
+    for host in hosts:
+        containers.update({f"{host['name']}|{r['name']}": r for r in host.get("containers") or []})
+    host_names = {h["name"] for h in hosts}
     services = {s["name"] for s in db.list_services()}
-    hosts = {h["name"] for h in db.list_hosts()}
+    devices = {a["id"]: a["name"] for a in db.watched_assets()}
     open_alerts = db.open_alerts()
     current = host_problems(db, disk_limit, open_alerts)
+
+    problems: list[tuple[str, str]] = []
+    solved: list[tuple[str, str]] = []
     for key, alert in open_alerts.items():
         kind, _, name = key.partition(":")
         if kind == "host":
-            gone = name.split("|", 1)[0] not in hosts
-            recovered = not gone and key not in current
-            solved = f"No longer a problem: {alert['message']}"
+            gone = name.split("|", 1)[0] not in host_names
+            recovered = key not in current
+            good_news = f"No longer a problem: {alert['message']}"
+        elif kind == "device":
+            gone = name not in devices
+            recovered = not gone and _last_is_up(db, f"asset:{name}")
+            good_news = f"{devices.get(name)} is back online"
+        elif kind == "service":
+            gone = name not in services
+            recovered = not gone and _last_is_up(db, name)
+            good_news = f"{name} is working again"
         else:
-            gone = name not in (services if kind == "service" else containers)
-            recovered = not gone and _recovered(db, key, containers)
-            solved = f"{name} is working again"
-        try:
-            if alerter and recovered and alert["sent"]:
-                alerter.send("Recovered", solved)
-            elif alerter and not gone and not recovered and not alert["sent"]:
-                alerter.send("Problem", alert["message"])
-                db.mark_alert_sent(key)
-        except (OSError, ValueError) as exc:
-            print(f"alerts: could not send ({type(exc).__name__})", file=sys.stderr)
-            continue
-        if gone or recovered:
-            db.close_alert(key)
+            row = containers.get(name)
+            gone = row is None
+            recovered = not gone and row["state"] == "running" and not container_problem(row)
+            good_news = f"{name.replace('|', ': ')} is working again"
+        if gone or (recovered and not (alerter and alert["sent"])):
+            db.close_alert(key)  # nothing was said about it, so there is nothing to take back
+        elif recovered:
+            solved.append((key, good_news))
+        elif alerter and not alert["sent"]:
+            problems.append((key, alert["message"]))
+
+    for title, items, finish in (("Problem", problems, db.mark_alert_sent), ("Recovered", solved, db.close_alert)):
+        # A group is sent and noted as a whole. Otherwise one at a time, so that a failure
+        # halfway does not repeat the ones that got through.
+        batches = [items] if len(items) > GROUP_OVER else [[item] for item in items]
+        for batch in batches:
+            try:
+                _send_all(alerter, title, [message for _, message in batch])
+            except (OSError, ValueError) as exc:
+                print(f"alerts: could not send ({type(exc).__name__})", file=sys.stderr)
+                break
+            for key, _ in batch:
+                finish(key)

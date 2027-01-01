@@ -85,6 +85,9 @@ ADDITIONAL_SQL = (
         seen_at TEXT NOT NULL,
         report TEXT NOT NULL
     )""",
+    # Assets whose presence on the network is checked. Their results are kept in
+    # service_checks under the name "asset:<id>".
+    "CREATE TABLE IF NOT EXISTS watched_assets (asset_id TEXT PRIMARY KEY)",
     """CREATE TABLE IF NOT EXISTS link_history (
         id INTEGER PRIMARY KEY,
         interface_id INTEGER NOT NULL,
@@ -188,23 +191,63 @@ class Database:
                 "SELECT status, detail, checked_at FROM service_checks WHERE name = ? ORDER BY id DESC LIMIT ?",
                 (name, limit))]
 
+    @staticmethod
+    def _results(db: sqlite3.Connection, name: str, since: str, recent: int) -> dict[str, Any]:
+        rows = db.execute("SELECT status, detail, checked_at FROM service_checks WHERE name = ? "
+                          "ORDER BY id DESC LIMIT ?", (name, recent)).fetchall()
+        total, up = db.execute("SELECT COUNT(*), COALESCE(SUM(status = 'up'), 0) FROM service_checks "
+                               "WHERE name = ? AND checked_at >= ?", (name, since)).fetchone()
+        return {
+            "status": rows[0]["status"] if rows else "waiting",
+            "detail": rows[0]["detail"] if rows else "",
+            "checked_at": rows[0]["checked_at"] if rows else "",
+            "recent": [r["status"] for r in reversed(rows)],
+            "uptime": round(100 * up / total, 1) if total else None,
+        }
+
     def service_overview(self, since: str, recent: int = 30) -> list[dict[str, Any]]:
         """Each service with its latest check, recent results (oldest first) and uptime since a time."""
         services = self.list_services()
         with self.connect() as db:
             for service in services:
-                rows = db.execute(
-                    "SELECT status, detail, checked_at FROM service_checks WHERE name = ? ORDER BY id DESC LIMIT ?",
-                    (service["name"], recent)).fetchall()
-                total, up = db.execute(
-                    "SELECT COUNT(*), COALESCE(SUM(status = 'up'), 0) FROM service_checks "
-                    "WHERE name = ? AND checked_at >= ?", (service["name"], since)).fetchone()
-                service["status"] = rows[0]["status"] if rows else "waiting"
-                service["detail"] = rows[0]["detail"] if rows else ""
-                service["checked_at"] = rows[0]["checked_at"] if rows else ""
-                service["recent"] = [r["status"] for r in reversed(rows)]
-                service["uptime"] = round(100 * up / total, 1) if total else None
+                service.update(self._results(db, service["name"], since, recent))
         return services
+
+    # Watched devices ----------------------------------------------------------
+
+    def set_watched(self, asset_ids: list[str], watch: bool) -> int:
+        """Start or stop watching assets. Returns how many changed."""
+        changed = 0
+        with self._write_lock, self.connect() as db:
+            for asset_id in asset_ids:
+                if watch:
+                    changed += db.execute("INSERT OR IGNORE INTO watched_assets SELECT id FROM assets WHERE id = ?",
+                                          (asset_id,)).rowcount
+                else:
+                    changed += db.execute("DELETE FROM watched_assets WHERE asset_id = ?", (asset_id,)).rowcount
+                    db.execute("DELETE FROM service_checks WHERE name = ?", (f"asset:{asset_id}",))
+                    db.execute("DELETE FROM alert_state WHERE key = ?", (f"device:{asset_id}",))
+        return changed
+
+    def watched_assets(self) -> list[dict[str, Any]]:
+        """Watched assets with every address known for them: their own, then those of linked devices."""
+        with self.connect() as db:
+            assets = [dict(r) for r in db.execute(
+                "SELECT a.id, a.name, a.category, a.location, a.ip, a.mac FROM watched_assets w "
+                "JOIN assets a ON a.id = w.asset_id ORDER BY a.name COLLATE NOCASE")]
+            for asset in assets:
+                asset["linked"] = [dict(r) for r in db.execute(
+                    "SELECT i.mac, (SELECT ip FROM observations WHERE interface_id = i.id ORDER BY id DESC LIMIT 1) "
+                    "AS ip FROM observed_interfaces i WHERE i.asset_id = ?", (asset["id"],))]
+        return assets
+
+    def device_overview(self, since: str) -> list[dict[str, Any]]:
+        assets = self.watched_assets()
+        with self.connect() as db:
+            for asset in assets:
+                del asset["linked"]
+                asset.update(self._results(db, f"asset:{asset['id']}", since, 1))
+        return assets
 
     # Notes shared by the web page and the collector ---------------------------
 

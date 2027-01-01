@@ -48,6 +48,8 @@ def make_spec(name: str, target: str) -> ServiceSpec:
     name, target = name.strip(), target.strip()
     if not name or len(name) > 60 or not name.isprintable():
         raise ValueError("Enter a service name of up to 60 characters")
+    if name.lower().startswith("asset:"):
+        raise ValueError("A service name cannot start with asset:")
     if not target or len(target) > 300 or not target.isprintable() or " " in target:
         raise ValueError(f"{name}: enter an http(s) URL or host:port")
     if target.lower().startswith(("http://", "https://")):

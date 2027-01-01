@@ -9,13 +9,21 @@ function options(select,values){for(const value of values){let o=el('option',val
 options($('category'),categories);options($('status'),statuses);
 for(const [key,label,type] of specs){const wrap=el('label',label,key==='notes'?'wide':'');let field=el(Array.isArray(type)?'select':type==='textarea'?'textarea':'input');field.name=key;field.id='field-'+key;if(Array.isArray(type))options(field,type);else if(type!=='textarea')field.type=type;if(key==='name')field.required=true;wrap.append(field);$('fields').append(wrap);}
 async function request(url,options){const response=await fetch(url,options);const data=await response.json();if(!response.ok)throw Error(data.error||'Request failed');return data;}
-async function load(){try{assets=await request('/api/assets');render();showMatches();}catch(e){$('message').textContent=e.message;}}
+async function load(){try{[assets,watched]=[await request('/api/assets'),new Set(await request('/api/watched'))];render();showMatches();}catch(e){$('message').textContent=e.message;}}
+let shown=[],watched=new Set();
+// Only an asset with an address, its own or from a linked device, can be looked for.
+const canWatch=a=>/\d+\.\d+\.\d+\.\d+/.test(a.ip)||linkedAssets.has(a.id);
+let linkedAssets=new Set();
+function showWatchButtons(){const off=shown.filter(a=>!watched.has(a.id)&&canWatch(a)).length,on=shown.filter(a=>watched.has(a.id)).length;$('watch-shown').hidden=!off;$('watch-shown').textContent=`Watch ${off} shown`;$('unwatch-shown').hidden=!on;$('unwatch-shown').textContent=`Stop watching ${on} shown`;}
+async function setWatched(ids,watch){try{await postJson('/api/watched',{ids,watch});watched=new Set(await request('/api/watched'));render();$('message').textContent=watch?`Now watching ${ids.length===1?assets.find(a=>a.id===ids[0]).name:ids.length+' assets'}.`:'Stopped watching.';}catch(e){$('message').textContent=e.message;}}
+$('watch-shown').onclick=()=>setWatched(shown.filter(a=>!watched.has(a.id)&&canWatch(a)).map(a=>a.id),true);
+$('unwatch-shown').onclick=()=>setWatched(shown.filter(a=>watched.has(a.id)).map(a=>a.id),false);
 function render(){const query=$('search').value.toLowerCase(),category=$('category').value,status=$('status').value;
- const filtered=assets.filter(a=>(!category||a.category===category)&&(!status||a.status===status)&&Object.values(a).join(' ').toLowerCase().includes(query));
+ shown=assets.filter(a=>(!category||a.category===category)&&(!status||a.status===status)&&Object.values(a).join(' ').toLowerCase().includes(query));
  $('total').textContent=assets.length;$('unknown').textContent=assets.filter(a=>a.category==='Unknown').length;$('active').textContent=assets.filter(a=>a.status==='Active').length;
  const limit=new Date();limit.setDate(limit.getDate()+90);const dateLimit=limit.toISOString().slice(0,10);$('warranty').textContent=assets.filter(a=>a.warranty_end&&a.warranty_end<=dateLimit&&a.status!=='Retired').length;
- $('demo').hidden=!assets.some(a=>a.source==='DEMO');$('count').textContent=`Showing ${filtered.length} of ${assets.length} assets`;$('rows').replaceChildren();$('empty').hidden=filtered.length>0;
- for(const a of filtered){let tr=el('tr'),first=el('td');first.append(el('div',a.name,'asset-name'),el('div',[a.manufacturer,a.model,a.tags].filter(Boolean).join(' · ')||'No additional details','sub'));tr.append(first,el('td',a.category),el('td',a.location||'—'),el('td',a.ip||a.mac||'—'));let state=el('td');state.append(el('span',a.status,'pill '+a.status.toLowerCase()));tr.append(state,el('td',a.source));let end=el('td'),button=el('button','Edit');button.onclick=()=>openEditor(a);end.append(button);tr.append(end);$('rows').append(tr);}}
+ $('demo').hidden=!assets.some(a=>a.source==='DEMO');$('count').textContent=`Showing ${shown.length} of ${assets.length} assets`;$('rows').replaceChildren();$('empty').hidden=shown.length>0;showWatchButtons();
+ for(const a of shown){let tr=el('tr'),first=el('td');first.append(el('div',a.name,'asset-name'),el('div',[a.manufacturer,a.model,a.tags].filter(Boolean).join(' · ')||'No additional details','sub'));tr.append(first,el('td',a.category),el('td',a.location||'—'),el('td',a.ip||a.mac||'—'));let state=el('td');state.append(el('span',a.status,'pill '+a.status.toLowerCase()));tr.append(state,el('td',a.source));let end=el('td'),button=el('button','Edit');button.onclick=()=>openEditor(a);end.className='row-actions';const eye=el('button',watched.has(a.id)?'Watching':'Watch',watched.has(a.id)?'on':'');eye.title=watched.has(a.id)?'Stop watching':'Check whether it is online';eye.onclick=()=>setWatched([a.id],!watched.has(a.id));end.append(eye,button);tr.append(end);$('rows').append(tr);}}
 function openEditor(asset){editing=asset||null;$('form-title').textContent=asset?'Edit asset':'Add asset';$('error').textContent='';for(const [key,,type] of specs){$('field-'+key).value=asset?.[key]??(Array.isArray(type)?(key==='status'?'Active':'Unknown'):'');}$('delete').hidden=!asset;$('delete').textContent='Delete';$('editor').showModal();$('field-name').focus();}
 $('add').onclick=()=>openEditor();$('close').onclick=$('cancel').onclick=()=>$('editor').close();
 $('delete').onclick=async()=>{if($('delete').textContent==='Delete'){$('delete').textContent='Click again to delete';return;}try{await request('/api/assets/'+encodeURIComponent(editing.id),{method:'DELETE'});$('editor').close();$('message').textContent='Asset deleted. Any linked devices are back in the review queue.';await Promise.all([load(),loadObservations()]);}catch(e){$('error').textContent=e.message;}};
@@ -54,6 +62,8 @@ async function loadObservations() {
     const pending = devices.filter(device => !device.asset_id).length;
     $('observation-count').textContent = devices.length ? `${pending} awaiting identification · ${devices.length} interfaces` : '';
     waiting = devices.filter(device => !device.asset_id);
+    linkedAssets = new Set(devices.map(device => device.asset_id).filter(Boolean));
+    showWatchButtons();
     showMatches();
     $('observation-table').hidden = !devices.length;
     $('observation-empty').hidden = !!devices.length;

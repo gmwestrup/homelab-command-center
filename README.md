@@ -7,7 +7,7 @@
 
 # Homelab Command Center
 
-![Version](https://img.shields.io/badge/version-0.3.1-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
+![Version](https://img.shields.io/badge/version-0.4.0-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
 
 Know what you own. Know where it is. Know what is running.
 
@@ -21,6 +21,7 @@ One local app for your homelab. It keeps an asset register with lifecycle and wa
 - **CSV exchange.** Import and export assets. Rows with malformed dates or unknown categories are reported, not silently dropped. Existing IDs are skipped, never overwritten.
 - **Device review.** Devices come from a router or DHCP CSV, or from an ARP scan of ranges you list. They wait in a review queue. You link each one to an existing asset or create a new asset from it. Scans never create assets by themselves, and an IP address is never used as an identity.
 - **Status.** Checks web addresses and ports, with recent results and 24-hour uptime. Add services on the page or in the settings. Lists Docker containers with links to open them (read-only, off by default), and watches one with a click.
+- **Device watching.** Shows whether cameras, switches and other equipment are online, even when they ignore ping, and notices when another device has taken over an address.
 - **NAS health.** Processor, memory, temperatures, disk space and RAID state for this machine and any other NAS or Linux box.
 - **Alerts.** Tells you through ntfy, Discord or a webhook when a service or container goes down, and when it recovers.
 
@@ -69,7 +70,13 @@ Choose **Help** in the menu for a guide to every page, the settings, and common 
 
 The machine Command Center runs on is shown automatically. To see all of its volumes, uncomment `- /:/host:ro` in the collector. It is read-only, and only the size and free space of each volume are read.
 
-To add another NAS, set `CC_AGENT_TOKEN` (16 or more random characters) on Command Center, then run [compose.agent.yaml](compose.agent.yaml) on the other machine with the same token.
+To add another NAS, set `CC_AGENT_TOKEN` (16 or more random characters) on Command Center, then run [compose.agent.yaml](compose.agent.yaml) on the other machine with the same token. To list its containers too, set `CC_DOCKER=1` there and uncomment the socket line.
+
+If that machine has two network ports and the log says `timed out`, set `CC_SOURCE_IP` to its other address. Joining the two ports (link aggregation or bonding) is the better long-term fix.
+
+## Watching devices
+
+In the asset inventory, choose **Watch** next to an asset, or filter the list and choose **Watch … shown**. The collector must be on the same network as the devices, with host networking, as in `compose.yaml`. Devices on other networks are checked by connecting to common ports instead.
 
 ## Alerts
 
@@ -79,7 +86,7 @@ The easiest way is [ntfy](https://ntfy.sh), a free phone app that needs no accou
 2. Set `CC_ALERT_URL` to `https://ntfy.sh/` followed by that name, and restart.
 3. Open **Status** and choose **Send test alert**.
 
-You get one message when a service fails two checks in a row, one when a running container crashes or becomes unhealthy, and one when it recovers. You also hear when a disk passes `CC_DISK_ALERT_PERCENT`, a RAID loses a drive or a NAS stops reporting. A container you stop cleanly (exit code 0) stays quiet. Alerts contain service names and errors, and anyone who knows the topic name can read them.
+You get one message when a service or watched device fails two checks in a row, one when a running container crashes or becomes unhealthy, and one when it recovers. You also hear when a disk passes `CC_DISK_ALERT_PERCENT`, a RAID loses a drive or a NAS stops reporting. A container you stop cleanly (exit code 0) stays quiet. More than three new problems at once arrive as one message. Alerts contain service names and errors, and anyone who knows the topic name can read them.
 
 ## Configuration
 
@@ -103,6 +110,7 @@ You get one message when a service fails two checks in a row, one when a running
 | `CC_HOST_NAME` | Name shown for this machine | its host name |
 | `CC_AGENT_TOKEN` | Lets other machines report their health here. At least 16 characters. | not set |
 | `CC_SERVER_URL` | On another machine: the address of Command Center | not set |
+| `CC_SOURCE_IP` | On another machine with two network ports: the address to report from | automatic |
 | `CC_WATCH_INTERVAL` | Seconds between `watch` cycles | `300` |
 
 An existing TechInventory database (`data/inventory.sqlite3`) opens unchanged: set `CC_DB` to its path.

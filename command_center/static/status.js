@@ -25,10 +25,11 @@ async function request(url, method = 'GET', body) {
   return result;
 }
 
-// Ports the browser can open. The page and the containers are on the same machine.
+// Ports the browser can open.
 const securePorts = new Set([443, 3001, 8443, 9443]);
-function openLink(port) {
-  const host = port.host && port.host !== '127.0.0.1' ? port.host : location.hostname;
+function openLink(container, port) {
+  const onThisMachine = !port.host || port.host === '127.0.0.1';
+  const host = container.address || (onThisMachine ? location.hostname : port.host);
   const link = el('a', String(port.port));
   link.href = `${securePorts.has(port.port) ? 'https' : 'http'}://${host}:${port.port}`;
   link.target = '_blank';
@@ -36,18 +37,27 @@ function openLink(port) {
   return link;
 }
 
-// The address the collector uses to check a container on its own machine.
+// The address the collector uses to check a container: this machine, or the one it runs on.
+const containerAddress = (container, port) => container.address || port.host || '127.0.0.1';
 function watchTarget(container) {
   const port = container.published[0];
-  const address = `${port.host || '127.0.0.1'}:${port.port}`;
+  const address = `${containerAddress(container, port)}:${port.port}`;
   if (container.is_database) return address;
   return `${securePorts.has(port.port) ? 'https' : 'http'}://${address}`;
 }
 
 function isWatched(container) {
-  const ports = container.published.map(port => String(port.port));
-  return data.services.some(service => service.name.toLowerCase() === container.name.toLowerCase() ||
-    ports.some(port => new RegExp(`:${port}(/|$)`).test(service.target)));
+  const here = container.address ? [container.address] : ['127.0.0.1', 'localhost', data.local_address, location.hostname];
+  const addresses = new Set(container.published.flatMap(port =>
+    [...here, port.host].filter(Boolean).map(host => `${host}:${port.port}`)));
+  return data.services.some(service => addresses.has(service.target.replace(/^https?:\/\//, '').split('/')[0]));
+}
+
+// Two machines can run a container with the same name.
+function watchName(container) {
+  const taken = new Set(data.services.map(service => service.name.toLowerCase()));
+  const name = container.name.slice(0, 60);
+  return taken.has(name.toLowerCase()) ? `${container.name.slice(0, 30)} (${(container.host || 'this machine').slice(0, 25)})` : name;
 }
 
 function size(bytes) {
@@ -111,6 +121,17 @@ function hostCard(host) {
   return card;
 }
 
+function deviceTile(device) {
+  const online = {up: 'online', down: 'offline'}[device.status] || 'waiting';
+  const tile = el('div', null, `tile ${online}`);
+  tile.title = device.detail || 'Waiting for the first check';
+  const place = device.location && !device.name.includes(device.location) ? device.location : device.ip;
+  tile.append(el('div', device.name, 'asset-name'),
+    el('div', online === 'online' ? [place, device.uptime < 100 ? `${device.uptime}% today` : ''].filter(Boolean).join(' · ')
+      : online === 'offline' ? device.detail : 'Checking…', 'sub'));
+  return tile;
+}
+
 function serviceRow(service) {
   const row = el('tr');
   const name = el('td');
@@ -144,10 +165,13 @@ function containerRow(container, running) {
   const pill = kind === 'unhealthy' || kind === 'crashed' ? 'bad' : kind;
   if (running) status.append(el('span', kind, `pill ${pill}`));
   status.append(el('div', container.status, 'sub'));
-  row.append(el('td', container.name, 'asset-name'), image, status);
+  const name = el('td');
+  name.append(el('div', container.name, 'asset-name'));
+  if (data.containers.some(other => other.host !== container.host)) name.append(el('div', container.host, 'sub'));
+  row.append(name, image, status);
   if (running) {
     const links = el('td');
-    links.append(...container.published.slice(0, 4).map(openLink));
+    links.append(...container.published.slice(0, 4).map(port => openLink(container, port)));
     const actions = el('td');
     if (isWatched(container)) actions.append(el('span', 'Watched', 'sub'));
     else if (container.published.length) {
@@ -161,7 +185,7 @@ function containerRow(container, running) {
 }
 
 const watchContainer = container =>
-  request('/api/services', 'POST', {name: container.name, target: watchTarget(container)});
+  request('/api/services', 'POST', {name: watchName(container), target: watchTarget(container)});
 const watchable = () => data.containers.filter(c => c.state === 'running' && c.published.length && !isWatched(c));
 
 function render() {
@@ -186,6 +210,13 @@ function render() {
   $('notice').hidden = !notes.length;
 
   $('services-down').className = down ? '' : 'calm';
+  const order = {down: 0, waiting: 1, up: 2};
+  const devices = [...data.devices].sort((a, b) => order[a.status] - order[b.status]);
+  const offline = devices.filter(d => d.status === 'down').length;
+  $('devices-up').textContent = devices.filter(d => d.status === 'up').length;
+  $('devices-note').textContent = offline ? `${offline} offline` : `of ${devices.length} watched`;
+  $('device-tiles').replaceChildren(...devices.map(deviceTile));
+  $('devices-empty').hidden = !!devices.length;
   $('hosts').replaceChildren(...data.hosts.map(hostCard));
   $('hosts-empty').hidden = !!data.hosts.length;
   $('service-rows').replaceChildren(...services.map(serviceRow));
@@ -193,7 +224,7 @@ function render() {
   $('service-empty').hidden = !!services.length;
 
   const query = $('filter').value.toLowerCase();
-  const matches = c => `${c.name} ${c.image}`.toLowerCase().includes(query);
+  const matches = c => `${c.name} ${c.image} ${c.host}`.toLowerCase().includes(query);
   $('running-rows').replaceChildren(...running.filter(matches).map(c => containerRow(c, true)));
   $('stopped-rows').replaceChildren(...stopped.filter(matches).map(c => containerRow(c, false)));
   $('stopped-title').textContent = `Stopped containers (${stopped.filter(matches).length})`;
@@ -257,7 +288,7 @@ $('add-form').onsubmit = event => {
 };
 $('watch-all').onclick = () => {
   const list = watchable();
-  act(async () => { for (const container of list) await watchContainer(container); },
+  act(async () => { for (const container of list) { await watchContainer(container); data.services = (await request('/api/status')).services; } },
     `Now watching ${list.length} more.`, true);
 };
 $('check-now').onclick = async event => {

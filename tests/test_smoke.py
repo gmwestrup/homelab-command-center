@@ -19,9 +19,10 @@ sys.path.insert(0, str(ROOT))
 from command_center import __version__, identity, register  # noqa: E402
 from command_center.app import AppConfig, create_server  # noqa: E402
 from command_center import health  # noqa: E402
-from command_center.alerts import host_problems, make_alerter, update_host_alerts, update_container_alerts, update_service_alerts, deliver  # noqa: E402
-from command_center.collector import Collector, collector_is_running, run_checks  # noqa: E402
+from command_center.alerts import host_problems, make_alerter, update_device_alerts, update_host_alerts, update_container_alerts, update_service_alerts, deliver  # noqa: E402
+from command_center.collector import Collector, collector_is_running, run_checks, run_device_checks  # noqa: E402
 from command_center.containers import describe, parse_docker_ps, published_ports  # noqa: E402
+from command_center.devices import Device, check_devices, parse_neighbors  # noqa: E402
 from command_center.db import ASSETS_SQL, FIELDS, OBSERVATION_MIGRATION, Database, utcnow  # noqa: E402
 from command_center.discovery import (  # noqa: E402
     filter_scope,
@@ -606,6 +607,133 @@ def test_refused_requests_still_get_an_answer():
         assert _slow_post(server, "/api/agent/report", ["Authorization: Bearer a-test-token-of-20-ch"], 200_000) == 400
         assert _slow_post(server, "/api/assets", [], 4000) == 401
         assert _slow_post(server, "/api/health", ["Authorization: Basic bad"], 4000) == 401
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_devices_online_offline_and_replaced():
+    neigh = ("192.0.2.1 dev eth0 lladdr 02:00:00:00:00:01 REACHABLE\n"
+             "192.0.2.2 dev eth0 FAILED\n"
+             "192.0.2.3 dev eth0 lladdr 02:00:00:00:00:99 REACHABLE\n"
+             "192.0.2.4 dev eth0 lladdr 02:00:00:00:00:04 STALE\n"
+             "192.0.2.6 dev eth1 FAILED\n192.0.2.6 dev eth0 lladdr 02:00:00:00:00:06 router REACHABLE\n"
+             "fe80::1 dev eth0 lladdr 02:00:00:00:00:07 REACHABLE\n")
+    mac = "02:00:00:00:00:0{}".format
+    asked = []
+
+    def answers(ip):
+        asked.append(ip)
+        return ip == "192.0.2.5"
+
+    results = check_devices([
+        Device("ok", ("192.0.2.1",), frozenset({mac(1)})),
+        Device("off", ("192.0.2.2",), frozenset({mac(2)})),
+        Device("replaced", ("192.0.2.3",), frozenset({mac(3)})),
+        Device("unconfirmed", ("192.0.2.4",), frozenset({mac(4)})),
+        Device("other-network", ("192.0.2.5",)),
+        Device("two-ports", ("192.0.2.2", "192.0.2.6"), frozenset({mac(2), mac(6)})),
+        Device("no-address", ()),
+    ], neighbors=lambda: parse_neighbors(neigh), nudge=lambda ips: None, answers=answers, sleep=lambda s: None)
+    online = {key for key, (up, _) in results.items() if up}
+    # An old table entry (STALE) is NOT proof, and a different MAC is NOT the same device.
+    assert online == {"ok", "other-network", "two-ports"}
+    assert "02:00:00:00:00:99" in results["replaced"][1]
+    assert "192.0.2.1" not in asked and "192.0.2.3" not in asked
+
+
+def test_watched_devices_from_page_to_alert():
+    db, alerter = fresh_db(), FakeAlerter()
+    cameras = [register.put(db, {"name": f"CAM {n}", "ip": f"192.0.2.{n}"})["id"] for n in range(1, 7)]
+    identity.import_observations(db, {"network": "lan", "source": "Router", "csv": "mac,ip\n020000000009,192.0.2.99\n"})
+    identity.identify(db, identity.observed_devices(db)[0]["id"], {"asset_id": cameras[0]})
+    server = _serve(AppConfig(db=db))
+    try:
+        assert json.loads(_request(server, "POST", "/api/watched", {"ids": [*cameras, "nope"], "watch": True})[1]) == {"changed": 6}
+        assert _request(server, "POST", "/api/watched", {"ids": "all", "watch": True})[0] == 400
+        assert len(json.loads(_request(server, "GET", "/api/watched")[1])) == 6
+    finally:
+        server.shutdown()
+        server.server_close()
+    seen = {}
+
+    def cycle(down):
+        def check(devices):
+            seen.update({d.id: d for d in devices})
+            return {d.id: (d.id not in down, "No answer" if d.id in down else "Answered") for d in devices}
+        run_device_checks(db, check)
+        update_device_alerts(db)
+        deliver(db, alerter)
+        return alerter.sent
+
+    assert cycle([cameras[1]]) == []
+    assert seen[cameras[0]].ips == ("192.0.2.1", "192.0.2.99") and seen[cameras[0]].macs == {"02:00:00:00:00:09"}
+    assert cycle([cameras[1]]) == [("Problem", "CAM 2 is offline: No answer")]
+    cycle(cameras)
+    assert cycle(cameras)[1][0] == "Problem (5)"  # five at once: ONE message
+    assert len(alerter.sent) == 2
+    assert cycle([])[2][0] == "Recovered (6)" and len(alerter.sent) == 3
+    day = "2000-01-01"
+    assert db.device_overview(day)[1]["uptime"] == 20.0
+    assert db.set_watched([cameras[0]], False) == 1
+    identity.delete_asset(db, cameras[1])
+    assert len(db.watched_assets()) == 4
+    try:
+        db_names = [s["name"] for s in db.list_services()]
+        parse_service_list("asset:x=127.0.0.1:1")
+        raise AssertionError("accepted a reserved name")
+    except ValueError:
+        assert db_names == []
+
+
+def test_containers_from_another_machine():
+    db, token, alerter = fresh_db(), "a-test-token-of-20-ch", FakeAlerter()
+    db.save_host(health.clean_report(_report("Main")), "local", utcnow())
+    db.replace_containers([_box("plex", "running", "Up 1 hour")], utcnow())
+    server = _serve(AppConfig(db=db, agent_token=token))
+    url = f"http://127.0.0.1:{server.server_port}"
+    try:
+        def send(status, state="running"):
+            row = _box("plex", state, status) | {"ports": "0.0.0.0:8080->80/tcp, 127.0.0.1:5432->5432/tcp"}
+            health.send_report(url, token, _report("Back|up") | {"address": "192.0.2.7", "containers": [row, "junk"]})
+            deliver(db, alerter)
+
+        send("Up 2 hours")
+        shown = json.loads(_request(server, "GET", "/api/status")[1])["containers"]
+        assert [(c["host"], c["address"]) for c in shown] == [("Main", ""), ("Back/up", "192.0.2.7")]
+        assert shown[1]["published"] == [{"port": 8080, "host": ""}]  # not the one private to that machine
+        send("Exited (1) 1 second ago", "exited")
+        assert alerter.sent == [("Problem", "Container plex on Back/up stopped with exit code 1")]
+        send("Up 1 second")
+        assert alerter.sent[1:] == [("Recovered", "Back/up: plex is working again")]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_reports_can_leave_from_a_chosen_address():
+    import http.server
+
+    came_from = []
+
+    class Receiver(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            came_from.append(self.client_address[0])
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Receiver)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        health.send_report(url, "x", {}, source_ip="127.0.0.1")
+        if sys.platform.startswith("linux"):
+            health.send_report(url, "x", {}, source_ip="127.0.0.5")
+            assert came_from == ["127.0.0.1", "127.0.0.5"]
     finally:
         server.shutdown()
         server.server_close()

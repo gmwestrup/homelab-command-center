@@ -14,14 +14,18 @@
 - Recent results and uptime for each service
 - Alerts when a service or container goes down
 
-## 0.3.0 (this release)
+## 0.3.0
 - NAS health for this machine and others: processor, memory, temperatures, disk space, RAID
 - Link devices to assets by MAC address in one step
 
-## 0.4.0
+## 0.4.0 (this release)
+- Watch cameras, switches and other devices, with alerts
+- Containers on other machines
+- Many problems at once arrive as one alert
+
+## 0.5.0
 - Media pipeline view: track a download from request to import (SABnzbd, Sonarr, Radarr, Audiobookshelf)
 - Warranty and lifecycle reminders through alerts
-- Containers on other machines
 
 ## Later
 - Network and IP address records, with VLAN and subnet locations

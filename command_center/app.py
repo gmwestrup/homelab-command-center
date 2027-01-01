@@ -22,7 +22,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from . import __version__, identity, register
-from .alerts import is_late
+from .alerts import is_late, update_container_alerts
 from .collector import collector_is_running, run_checks
 from .containers import ContainerError, describe, parse_docker_ps, read_docker_ps
 from .db import Database, utcnow
@@ -31,7 +31,7 @@ from .services import make_spec
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_BODY = 2_000_000
-MAX_REPORT = 64_000
+MAX_REPORT = 512_000
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]", "::1")
 
 
@@ -49,16 +49,28 @@ def status_data(config: AppConfig) -> dict[str, Any]:
     meta = config.db.all_meta()
     day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
     containers = config.db.list_containers()
+    hosts = [host | {"late": is_late(host)} for host in config.db.list_hosts()]
+    local = next((h for h in hosts if h["source"] == "local"), {})
+    shown = [describe(row) | {"host": local.get("name", ""), "address": ""} for row in containers]
+    for host in hosts:
+        # A machine that stopped reporting may look fine in its last report, so leave it out.
+        for row in [] if host["late"] else host.get("containers") or []:
+            entry = describe(row) | {"host": host["name"], "address": host.get("address", "")}
+            entry["published"] = [p for p in entry["published"] if not str(p["host"]).startswith("127.")]
+            shown.append(entry)
+        host.pop("containers", None)
     return {
         "version": __version__,
         "services": config.db.service_overview(day_ago),
-        "containers": [describe(row) for row in containers],
+        "devices": config.db.device_overview(day_ago),
+        "containers": shown,
+        "local_address": local.get("address", ""),
         "containers_at": containers[0]["observed_at"] if containers else "",
         "containers_on": meta.get("collector_docker") == "1" or config.docker_enabled,
         "containers_error": meta.get("containers_error", ""),
         "collector_running": collector_is_running(meta),
         "collector_at": meta.get("collector_at", ""),
-        "hosts": [host | {"late": is_late(host)} for host in config.db.list_hosts()],
+        "hosts": hosts,
         "disk_limit": float(meta.get("disk_limit", 95)),
         "alerts_on": meta.get("alerts_on") == "1",
         "alert_test_result": meta.get("alert_test_result", ""),
@@ -184,6 +196,8 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                     return self.send_data(config.db.list_services())
                 if path == "/api/containers":
                     return self.send_data(config.db.list_containers())
+                if path == "/api/watched":
+                    return self.send_data([a["id"] for a in config.db.watched_assets()])
                 if path == "/api/status":
                     return self.send_data(status_data(config))
                 static_files = {
@@ -246,7 +260,10 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 if not 0 < length <= MAX_REPORT:
                     raise ValueError("Invalid request size")
                 report = clean_report(json.loads(self._read_body(length).decode("utf-8")))
+                before = next((h.get("containers") or [] for h in config.db.list_hosts()
+                               if h["name"] == report["name"]), [])
                 config.db.save_host(report, "agent", utcnow())
+                update_container_alerts(config.db, before, report["containers"] or [], report["name"])
             except (ValueError, UnicodeError, RecursionError) as exc:
                 return self.send_data({"error": str(exc)[:200]}, 400)
             self.send_data({"saved": True})
@@ -295,6 +312,14 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 record = json.loads(raw)
                 if not isinstance(record, dict):
                     raise ValueError("JSON object required")
+                if not update and path == "/api/watched":
+                    ids = record.get("ids")
+                    if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids) or len(ids) > 5000:
+                        raise ValueError("ids must be a list of asset IDs")
+                    changed = config.db.set_watched(ids, record.get("watch") is True)
+                    if changed and record.get("watch") is True:
+                        config.db.set_meta("request_check", "1")
+                    return self.send_data({"changed": changed})
                 if not update and path == "/api/services":
                     spec = make_spec(str(record.get("name") or ""), str(record.get("target") or ""))
                     config.db.add_service(spec.name, spec.target)

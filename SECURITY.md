@@ -5,6 +5,7 @@
 - It reads the neighbor table of the machine it runs on, a CSV you upload, and optionally `docker ps`.
 - It connects only to the service addresses you list in `CC_SERVICES` or add on the Status page, and to `CC_ALERT_URL` when you set it. Anyone who can sign in can add an address to check.
 - Service checks accept self-signed certificates. They send no passwords, and only look at whether the service answers.
+- It looks for watched devices at the addresses you recorded: one empty packet each, then a connection attempt to a few common ports if there is no answer. Nothing is sent over the connection.
 - It never changes a device, a network setting or a container.
 
 ## Risks and how to reduce them

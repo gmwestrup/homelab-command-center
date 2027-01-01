@@ -14,11 +14,19 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from . import identity
-from .alerts import Alerter, deliver, update_container_alerts, update_host_alerts, update_service_alerts
+from .alerts import (
+    Alerter,
+    deliver,
+    update_container_alerts,
+    update_device_alerts,
+    update_host_alerts,
+    update_service_alerts,
+)
 from .containers import ContainerError, parse_docker_ps, read_docker_ps
 from .db import Database, utcnow
+from .devices import Device, check_devices, valid_ips
 from .discovery import DiscoveryError, filter_scope, parse_live_arp, read_live_arp
-from .health import host_name, read_health
+from .health import host_name, local_address, read_health
 from .services import check_service, make_spec
 
 POLL_SECONDS = 2
@@ -55,6 +63,28 @@ def run_checks(db: Database) -> list[dict[str, str]]:
         if row["name"] in current:
             db.record_service_check(row["name"], row["status"], row["detail"], row["checked_at"])
     return rows
+
+
+def watched_devices(db: Database) -> list[Device]:
+    devices = []
+    for asset in db.watched_assets():
+        ips = valid_ips(asset["ip"]) + [i["ip"] for i in asset["linked"] if valid_ips(i["ip"] or "")]
+        macs = [m.replace("-", ":") for m in identity.MAC_IN_TEXT.findall(asset["mac"].lower())]
+        macs += [i["mac"] for i in asset["linked"]]
+        devices.append(Device(asset["id"], tuple(dict.fromkeys(ips)), frozenset(macs)))
+    return devices
+
+
+def run_device_checks(db: Database, check=check_devices) -> None:
+    devices = watched_devices(db)
+    if not devices:
+        return
+    results = check(devices)
+    now = utcnow()
+    current = {a["id"] for a in db.watched_assets()}  # one may have been removed meanwhile
+    for asset_id, (online, detail) in results.items():
+        if asset_id in current:
+            db.record_service_check(f"asset:{asset_id}", "up" if online else "down", detail, now)
 
 
 def collector_is_running(meta: dict[str, str]) -> bool:
@@ -105,12 +135,15 @@ class Collector:
             if row["status"] == "down":
                 print(f"down  {row['name']}: {row['detail']}", flush=True)
         update_service_alerts(self.db)
+        run_device_checks(self.db)
+        update_device_alerts(self.db)
         if self.docker:
             self._containers()
         if scan and self.networks:
             self._scan()
         report = read_health(host_name(), self.interval)
         if report:
+            report["address"] = local_address()
             self.db.save_host(report, "local", utcnow())
         update_host_alerts(self.db, self.disk_limit)
         deliver(self.db, self.alerter, self.disk_limit)

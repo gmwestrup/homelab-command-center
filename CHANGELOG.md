@@ -7,6 +7,17 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-31
+
+### Added
+- Watch cameras, switches and other assets. The Status page shows which are online, and you get an alert when one goes offline. It works for devices that ignore ping, and notices when another device has taken over an address.
+- **Watch … shown** in the asset inventory watches everything in the current filter at once.
+- Containers of other NAS boxes, with links, **Watch** buttons and crash alerts. Set `CC_DOCKER=1` in `compose.agent.yaml`.
+- `CC_SOURCE_IP` for a NAS with two network ports whose reports time out. The log now suggests it.
+
+### Changed
+- More than three new problems at once arrive as one alert.
+
 ## [0.3.1] - 2026-12-31
 
 ### Fixed
@@ -74,7 +85,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 - Login uses HTTP Basic over plain HTTP. Use HTTPS in front of it on untrusted networks.
 - The Windows program is not code-signed, so Windows may warn about it the first time.
 
-[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/gmwestrup/homelab-command-center/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.1.0...v0.2.0

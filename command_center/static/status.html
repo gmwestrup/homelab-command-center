@@ -3,11 +3,16 @@
 <main>
 <header><div><p class="eyebrow">MONITORING</p><h1>Status</h1><p id="checked" class="muted"></p></div><div class="actions"><button id="test-alert" hidden>Send test alert</button><button id="check-now" class="primary">Check now</button></div></header>
 <div id="notice" class="notice" role="status" hidden></div>
-<section class="metrics" aria-label="Status summary"><article><small>Services up</small><strong id="services-up">—</strong><span id="services-note"></span></article><article><small>Services down</small><strong id="services-down">—</strong><span>Need attention</span></article><article><small>Containers running</small><strong id="containers-up">—</strong><span id="containers-note"></span></article><article><small>Alerts</small><strong id="alerts">—</strong><span id="alerts-note"></span></article></section>
+<section class="metrics five" aria-label="Status summary"><article><small>Services up</small><strong id="services-up">—</strong><span id="services-note"></span></article><article><small>Services down</small><strong id="services-down">—</strong><span>Need attention</span></article><article><small>Devices online</small><strong id="devices-up">—</strong><span id="devices-note"></span></article><article><small>Containers running</small><strong id="containers-up">—</strong><span id="containers-note"></span></article><article><small>Alerts</small><strong id="alerts">—</strong><span id="alerts-note"></span></article></section>
 <section class="panel hosts-panel" aria-labelledby="hosts-title" id="hosts-panel">
   <div class="panel-head"><div><h2 id="hosts-title">NAS health</h2><p class="muted">Processor, memory, temperature and disk space.</p></div><a class="button" href="/help#nas">Add another NAS</a></div>
   <div id="hosts" class="hosts"></div>
   <p id="hosts-empty" class="empty" hidden>Nothing reported yet. See “Add another NAS” for how to set it up.</p>
+</section>
+<section class="panel devices-panel" aria-labelledby="devices-title" id="devices">
+  <div class="panel-head"><div><h2 id="devices-title">Devices</h2><p class="muted">Cameras, switches and anything else you chose to watch.</p></div><a class="button" href="/#inventory">Choose devices</a></div>
+  <div id="device-tiles" class="tiles"></div>
+  <p id="devices-empty" class="empty" hidden>Nothing watched yet. In the asset inventory, choose <strong>Watch</strong> next to an asset. To add many, filter the list first, for example by the category Security.</p>
 </section>
 <section class="panel" aria-labelledby="services-title">
   <div class="panel-head"><div><h2 id="services-title">Services</h2><p class="muted">Checked regularly. Uptime covers the last 24 hours.</p></div><button id="show-add">+ Add service</button></div>

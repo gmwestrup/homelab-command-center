@@ -13,9 +13,13 @@ services:
       CC_SERVER_URL: "${CC_SERVER_URL:?Set CC_SERVER_URL}"
       CC_AGENT_TOKEN: "${CC_AGENT_TOKEN:?Set CC_AGENT_TOKEN}"
       CC_HOST_NAME: "${CC_HOST_NAME:?Set CC_HOST_NAME}"
+      CC_SOURCE_IP: "${CC_SOURCE_IP:-}"     # only for a machine with two network ports, see README
+      CC_DOCKER: "${CC_DOCKER:-0}"          # 1 = also list its containers (needs the socket below)
       CC_WATCH_INTERVAL: "${CC_WATCH_INTERVAL:-300}"
     volumes:
       - /:/host:ro   # read-only, to see the size and free space of each volume
+      # Read SECURITY.md first: socket access is effectively root on the host.
+      # - /var/run/docker.sock:/var/run/docker.sock:ro
     healthcheck:
       disable: true
     restart: unless-stopped

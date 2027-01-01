@@ -14,6 +14,7 @@ from .app import AppConfig, create_server
 from .collector import Collector, queue_observations, run_checks
 from .containers import ContainerError, parse_docker_ps, read_docker_ps
 from .db import Database, utcnow
+from .devices import valid_ips
 from .discovery import DiscoveryError, filter_scope, parse_ip_neigh, parse_live_arp, parse_networks, read_live_arp
 from .health import host_name, run_agent
 from .oui import load_oui_csv
@@ -61,11 +62,15 @@ def _agent(args: argparse.Namespace) -> int:
         print("error: set CC_AGENT_TOKEN, and CC_SERVER_URL to the address of Command Center, "
               "for example http://192.168.x.10:8080", file=sys.stderr)
         return 2
+    source_ip = os.environ.get("CC_SOURCE_IP", "").strip()
+    if source_ip and valid_ips(source_ip) != [source_ip]:
+        print(f"error: CC_SOURCE_IP must be one of this machine's IP addresses, not {source_ip!r}", file=sys.stderr)
+        return 2
     if not sys.platform.startswith("linux"):
         print("error: the agent runs on Linux only", file=sys.stderr)
         return 2
     try:
-        run_agent(args.server, token, host_name(), max(30, args.interval))
+        run_agent(args.server, token, host_name(), max(30, args.interval), _env_flag("CC_DOCKER"), source_ip)
     except KeyboardInterrupt:
         pass
     return 0
