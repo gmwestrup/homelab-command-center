@@ -6,6 +6,7 @@ Keep changes small and tested.
 - A scan or import never creates an asset. Only a person links an observed device to an asset.
 - An IP address is never used as a permanent identity.
 - A confirmed fact or link is never overwritten by a later import or scan. Only a person can undo a link.
+- Media apps are only read, with GET requests. Their keys never reach the database, a page, an alert or the log.
 - Health reports ask volumes for their size only. They never list or open files.
 - Scans only read the neighbor table or a file. Only assets that a person chose to watch are contacted.
 - Container code only reads (`docker ps`). It never starts, stops or changes a container.

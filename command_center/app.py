@@ -198,12 +198,18 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                     return self.send_data(config.db.list_containers())
                 if path == "/api/watched":
                     return self.send_data([a["id"] for a in config.db.watched_assets()])
+                if path == "/api/media":
+                    meta = config.db.all_meta()
+                    return self.send_data({"data": json.loads(meta.get("media") or "null"),
+                                           "collector_running": collector_is_running(meta)})
                 if path == "/api/status":
                     return self.send_data(status_data(config))
                 static_files = {
                     "/": ("index.html", "text/html"),
                     "/style.css": ("style.css", "text/css"),
                     "/help": ("help.html", "text/html"),
+                    "/downloads": ("downloads.html", "text/html"),
+                    "/downloads.js": ("downloads.js", "text/javascript"),
                     "/status": ("status.html", "text/html"),
                     "/status.js": ("status.js", "text/javascript"),
                     "/ui.js": ("ui.js", "text/javascript"),
@@ -282,6 +288,9 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                         config.db.set_meta("request_check", "1")
                         return self.send_data({"queued": True}, 202)
                     return self.send_data({"queued": False, "checked": len(run_checks(config.db))})
+                if not update and path == "/api/media/refresh":
+                    config.db.set_meta("request_media", "1")
+                    return self.send_data({"queued": True}, 202)
                 if not update and path == "/api/alerts/test":
                     if not collector_is_running(config.db.all_meta()):
                         raise ValueError("The collector is not running, so no alerts can be sent")

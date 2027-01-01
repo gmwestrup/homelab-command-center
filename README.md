@@ -7,7 +7,7 @@
 
 # Homelab Command Center
 
-![Version](https://img.shields.io/badge/version-0.4.0-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
+![Version](https://img.shields.io/badge/version-0.5.0-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
 
 Know what you own. Know where it is. Know what is running.
 
@@ -22,6 +22,7 @@ One local app for your homelab. It keeps an asset register with lifecycle and wa
 - **Device review.** Devices come from a router or DHCP CSV, or from an ARP scan of ranges you list. They wait in a review queue. You link each one to an existing asset or create a new asset from it. Scans never create assets by themselves, and an IP address is never used as an identity.
 - **Status.** Checks web addresses and ports, with recent results and 24-hour uptime. Add services on the page or in the settings. Lists Docker containers with links to open them (read-only, off by default), and watches one with a click.
 - **Device watching.** Shows whether cameras, switches and other equipment are online, even when they ignore ping, and notices when another device has taken over an address.
+- **Downloads.** Follows movies, shows, music and books from request to library, and shows what is stuck and why.
 - **NAS health.** Processor, memory, temperatures, disk space and RAID state for this machine and any other NAS or Linux box.
 - **Alerts.** Tells you through ntfy, Discord or a webhook when a service or container goes down, and when it recovers.
 
@@ -78,6 +79,24 @@ If that machine has two network ports and the log says `timed out`, set `CC_SOUR
 
 In the asset inventory, choose **Watch** next to an asset, or filter the list and choose **Watch … shown**. The collector must be on the same network as the devices, with host networking, as in `compose.yaml`. Devices on other networks are checked by connecting to common ports instead.
 
+## Downloads
+
+Each app is optional. Set its key on the collector and it appears on the **Downloads** page.
+
+| App | Setting | Where to find it |
+|---|---|---|
+| Seerr | `CC_SEERR_KEY` | Settings > General > API Key |
+| Radarr, Sonarr, Lidarr | `CC_RADARR_KEY`, `CC_SONARR_KEY`, `CC_LIDARR_KEY` | Settings > General > API Key |
+| SABnzbd | `CC_SABNZBD_KEY` | Config > General > API Key (not the NZB Key) |
+| Audiobookshelf | `CC_AUDIOBOOKSHELF_KEY` | Settings > API Keys |
+| Calibre | `CC_CALIBRE_LOGIN` | `username:password` of its Content server (Preferences > Sharing over the net) |
+| Calibre-Web, also Automated | `CC_CWA_LOGIN` | `username:password` you sign in with |
+| Plex | `CC_PLEX_KEY` | A Plex token. Plex's support site explains how to find it. |
+
+Addresses are found from the container list when `CC_DOCKER=1`, or the app's usual port on this machine is tried. For an app on another machine, or one that lives under a path, set its address: `CC_PLEX_URL=http://192.168.x.20:32400` or `CC_RADARR_URL=http://127.0.0.1:7878/radarr`. Every app has such a `_URL` setting.
+
+Command Center only reads. It never starts, retries, deletes or approves anything.
+
 ## Alerts
 
 The easiest way is [ntfy](https://ntfy.sh), a free phone app that needs no account:
@@ -86,7 +105,7 @@ The easiest way is [ntfy](https://ntfy.sh), a free phone app that needs no accou
 2. Set `CC_ALERT_URL` to `https://ntfy.sh/` followed by that name, and restart.
 3. Open **Status** and choose **Send test alert**.
 
-You get one message when a service or watched device fails two checks in a row, one when a running container crashes or becomes unhealthy, and one when it recovers. You also hear when a disk passes `CC_DISK_ALERT_PERCENT`, a RAID loses a drive or a NAS stops reporting. A container you stop cleanly (exit code 0) stays quiet. More than three new problems at once arrive as one message. Alerts contain service names and errors, and anyone who knows the topic name can read them.
+You get one message when a service or watched device fails two checks in a row, one when a running container crashes or becomes unhealthy, and one when it recovers. You also hear when a disk passes `CC_DISK_ALERT_PERCENT`, a RAID loses a drive or a NAS stops reporting, when a download is stuck, and 30 days before a warranty ends. A container you stop cleanly (exit code 0) stays quiet. More than three new problems at once arrive as one message. Alerts contain service names and errors, and anyone who knows the topic name can read them.
 
 ## Configuration
 
@@ -107,6 +126,7 @@ You get one message when a service or watched device fails two checks in a row, 
 | `CC_ALERT_TOKEN` | Optional bearer token for the alert address | not set |
 | `CC_ALERT_FORMAT` | `ntfy`, `discord` or `json`. Only needed when it is not recognized. | automatic |
 | `CC_DISK_ALERT_PERCENT` | How full a disk may get before an alert | `95` |
+| `CC_DOWNLOAD_FREE_GB` | Alert when a download or media drive has less free space than this | `50` |
 | `CC_HOST_NAME` | Name shown for this machine | its host name |
 | `CC_AGENT_TOKEN` | Lets other machines report their health here. At least 16 characters. | not set |
 | `CC_SERVER_URL` | On another machine: the address of Command Center | not set |

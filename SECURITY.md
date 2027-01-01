@@ -6,6 +6,7 @@
 - It connects only to the service addresses you list in `CC_SERVICES` or add on the Status page, and to `CC_ALERT_URL` when you set it. Anyone who can sign in can add an address to check.
 - Service checks accept self-signed certificates. They send no passwords, and only look at whether the service answers.
 - It looks for watched devices at the addresses you recorded: one empty packet each, then a connection attempt to a few common ports if there is no answer. Nothing is sent over the connection.
+- It reads from the media apps you give it a key for, and sends them nothing but questions. Redirects are not followed, so a key cannot be passed on to another address.
 - It never changes a device, a network setting or a container.
 
 ## Risks and how to reduce them
@@ -15,6 +16,7 @@
 - **Docker socket.** Mounting `/var/run/docker.sock` gives the container control over the Docker daemon, which is effectively root on the host. A read-only mount does not change that, because the Docker API accepts write requests. Enable it only if you accept that. For less exposure, use a Docker socket proxy that allows only the read calls this tool needs.
 - **Mounting `/` at `/host`.** This is optional and read-only. Command Center uses it only to find volumes and ask for their size. It runs as an ordinary user, but any file that every user may read could be read through it. To avoid that, mount one folder from each volume instead, for example `/volume1/some-folder:/host/volume1:ro`.
 - **Agent token.** `CC_AGENT_TOKEN` allows only sending health reports. It cannot read or change anything else. It travels unencrypted over plain HTTP, like the password, so do not use the same text for both.
+- **Keys of other apps.** `CC_RADARR_KEY` and the others usually allow full control of that app, even though Command Center only reads. They stay in the collector's settings. They are not stored in the database, shown on a page or printed in the log. Anyone who can see the settings of your containers can read them. Titles of what you download are stored in the database and appear in alerts.
 - **Alerts.** Alerts contain service and container names. On a public service such as ntfy.sh, anyone who knows the topic name can read them, so choose a long random one or run your own.
 - **Data.** The database holds asset details, serial numbers and device addresses. Keep `data/` out of Git, and out of backups you share.
 - **Scope.** Scan only ranges you own or administer.

@@ -18,14 +18,14 @@
 - NAS health for this machine and others: processor, memory, temperatures, disk space, RAID
 - Link devices to assets by MAC address in one step
 
-## 0.4.0 (this release)
+## 0.4.0
 - Watch cameras, switches and other devices, with alerts
 - Containers on other machines
 - Many problems at once arrive as one alert
 
-## 0.5.0
-- Media pipeline view: track a download from request to import (SABnzbd, Sonarr, Radarr, Audiobookshelf)
-- Warranty and lifecycle reminders through alerts
+## 0.5.0 (this release)
+- Downloads page that follows media from request to library
+- Alerts for stuck downloads and low space, and warranty reminders
 
 ## Later
 - Network and IP address records, with VLAN and subnet locations

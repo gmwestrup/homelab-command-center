@@ -17,6 +17,7 @@ from .db import Database, utcnow
 from .devices import valid_ips
 from .discovery import DiscoveryError, filter_scope, parse_ip_neigh, parse_live_arp, parse_networks, read_live_arp
 from .health import host_name, run_agent
+from .media import load_apps
 from .oui import load_oui_csv
 from .services import parse_service_list
 
@@ -42,6 +43,13 @@ def _disk_limit() -> float:
     if not text.isdigit() or not 50 <= int(text) <= 100:
         raise ValueError("CC_DISK_ALERT_PERCENT must be a number from 50 to 100")
     return float(text)
+
+
+def _free_limit() -> float:
+    text = os.environ.get("CC_DOWNLOAD_FREE_GB", "").strip() or "50"
+    if not text.isdigit() or int(text) > 1_000_000:
+        raise ValueError("CC_DOWNLOAD_FREE_GB must be a whole number of gigabytes")
+    return int(text) * 1e9
 
 
 def _agent_token() -> str:
@@ -88,6 +96,8 @@ def _collector(db: Database, args: argparse.Namespace) -> Collector:
         alerter=make_alerter(os.environ.get("CC_ALERT_URL"), os.environ.get("CC_ALERT_TOKEN"),
                              os.environ.get("CC_ALERT_FORMAT")),
         disk_limit=_disk_limit(),
+        apps=load_apps(os.environ),
+        free_limit=_free_limit(),
     )
 
 

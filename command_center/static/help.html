@@ -1,10 +1,10 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Help - Homelab Command Center</title><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="stylesheet" href="/style.css"></head><body>
-<aside><div class="brand"><img class="logo-img" src="/icon.svg" alt="" width="44" height="44"><div><strong>Homelab Command Center</strong><small>Version __VERSION__</small></div></div><nav><a href="/#inventory">Asset inventory</a><a href="/#discovery">Device observations</a><a href="/#lifecycle">Lifecycle overview</a><a href="/#exchange">Import / export</a><a href="/status">Status</a><a class="active" href="/help">Help</a></nav><div class="side-bottom"><small>Your data stays on this device</small></div></aside>
+<aside><div class="brand"><img class="logo-img" src="/icon.svg" alt="" width="44" height="44"><div><strong>Homelab Command Center</strong><small>Version __VERSION__</small></div></div><nav><a href="/#inventory">Asset inventory</a><a href="/#discovery">Device observations</a><a href="/#lifecycle">Lifecycle overview</a><a href="/#exchange">Import / export</a><a href="/status">Status</a><a href="/downloads">Downloads</a><a class="active" href="/help">Help</a></nav><div class="side-bottom"><small>Your data stays on this device</small></div></aside>
 <main class="help">
 <header><div><p class="eyebrow">GUIDE</p><h1>Help</h1><p class="muted">How to use Homelab Command Center.</p></div><a class="button" href="https://github.com/gmwestrup/homelab-command-center" target="_blank" rel="noopener noreferrer">Project on GitHub</a></header>
 
 <section class="panel"><h2>On this page</h2>
-<ul class="toc"><li><a href="#start">Getting started</a></li><li><a href="#assets">Assets</a></li><li><a href="#devices">Devices found on your network</a></li><li><a href="#csv">Import and export</a></li><li><a href="#services">Services</a></li><li><a href="#containers">Containers</a></li><li><a href="#nas">NAS health</a></li><li><a href="#watching">Watching devices</a></li><li><a href="#alerts">Alerts</a></li><li><a href="#settings">Settings</a></li><li><a href="#backup">Back up and update</a></li><li><a href="#problems">Fixing problems</a></li></ul></section>
+<ul class="toc"><li><a href="#start">Getting started</a></li><li><a href="#assets">Assets</a></li><li><a href="#devices">Devices found on your network</a></li><li><a href="#csv">Import and export</a></li><li><a href="#services">Services</a></li><li><a href="#containers">Containers</a></li><li><a href="#nas">NAS health</a></li><li><a href="#watching">Watching devices</a></li><li><a href="#downloads">Downloads</a></li><li><a href="#alerts">Alerts</a></li><li><a href="#settings">Settings</a></li><li><a href="#backup">Back up and update</a></li><li><a href="#problems">Fixing problems</a></li></ul></section>
 
 <section class="panel" id="start"><h2>Getting started</h2>
 <ol><li>On <a href="/status">Status</a>, choose <strong>Watch all with a port</strong> to start checking your containers, or <strong>+ Add service</strong> for anything else.</li>
@@ -60,12 +60,27 @@
 <li>On the other NAS, create a stack from <a href="https://github.com/gmwestrup/homelab-command-center/blob/main/compose.agent.yaml" target="_blank" rel="noopener noreferrer">compose.agent.yaml</a>. Set <code>CC_SERVER_URL</code> to the address of this page without <code>/help</code>, <code>CC_AGENT_TOKEN</code> to the same text, and <code>CC_HOST_NAME</code> to the name you want to see.</li></ol>
 <p>It appears within a minute. To see its containers as well, set <code>CC_DOCKER</code> to <code>1</code> there and add the <code>docker.sock</code> line. The token only allows sending health reports. It cannot open or change anything here.</p></section>
 
+<section class="panel" id="downloads"><h2>Downloads</h2>
+<p>The <a href="/downloads">Downloads</a> page follows each movie, show, album and book from request to library. Every app is optional. Add the ones you use to the <code>collector</code> part of the stack:</p>
+<div class="table-wrap"><table><thead><tr><th>App</th><th>Setting</th><th>Where to find it</th></tr></thead><tbody>
+<tr><td>Seerr</td><td><code>CC_SEERR_KEY</code></td><td>Settings &gt; General &gt; API Key</td></tr>
+<tr><td>Radarr, Sonarr, Lidarr</td><td><code>CC_RADARR_KEY</code>, <code>CC_SONARR_KEY</code>, <code>CC_LIDARR_KEY</code></td><td>Settings &gt; General &gt; API Key</td></tr>
+<tr><td>SABnzbd</td><td><code>CC_SABNZBD_KEY</code></td><td>Config &gt; General &gt; API Key (not the NZB Key)</td></tr>
+<tr><td>Audiobookshelf</td><td><code>CC_AUDIOBOOKSHELF_KEY</code></td><td>Settings &gt; API Keys</td></tr>
+<tr><td>Calibre</td><td><code>CC_CALIBRE_LOGIN</code></td><td><code>username:password</code> of its Content server (Preferences &gt; Sharing over the net)</td></tr>
+<tr><td>Calibre-Web, also Automated</td><td><code>CC_CWA_LOGIN</code></td><td><code>username:password</code> you sign in with</td></tr>
+<tr><td>Plex</td><td><code>CC_PLEX_KEY</code></td><td>A Plex token. Plex's support site explains how to find it.</td></tr>
+</tbody></table></div>
+<p>Command Center finds the apps on its own machine by itself. For one on another machine, also set its address, for example <code>CC_PLEX_URL</code> to <code>http://192.168.x.20:32400</code>. If an app lives in a folder, add that too: <code>CC_RADARR_URL</code> as <code>http://127.0.0.1:7878/radarr</code>.</p>
+<p><strong>Needs attention</strong> lists downloads that failed, were not imported, or have not moved for an hour, with the reason the app gives. The button opens that app so you can fix it. When Radarr, Sonarr or Lidarr is already looking for another copy, it is not listed here.</p>
+<p>Command Center only reads from these apps. It never retries, deletes or approves anything. Keep the keys private, because they usually allow full control of the app.</p></section>
+
 <section class="panel" id="alerts"><h2>Alerts</h2>
 <p>The easiest way is ntfy, a free phone app that needs no account.</p>
 <ol><li>Install the <strong>ntfy</strong> app and subscribe to a long topic name that nobody could guess.</li>
 <li>Set <code>CC_ALERT_URL</code> to <code>https://ntfy.sh/</code> followed by that name.</li>
 <li>Update the stack, or restart the program. Then choose <strong>Send test alert</strong> on <a href="/status">Status</a>.</li></ol>
-<p>You get a message when a service fails two checks in a row, when a running container crashes or becomes unhealthy, and when it recovers. You also hear when a disk is almost full, a RAID loses a drive, or a NAS stops reporting. A container that stops cleanly stays quiet. A Discord webhook address works too.</p>
+<p>You get a message when a service fails two checks in a row, when a running container crashes or becomes unhealthy, and when it recovers. You also hear when a disk is almost full, a RAID loses a drive, or a NAS stops reporting, when a download has been stuck for a few minutes, and 30 days before a warranty ends. A container that stops cleanly stays quiet. A Discord webhook address works too.</p>
 <p>Anyone who knows the topic name can read the messages, so keep it private.</p></section>
 
 <section class="panel" id="settings"><h2>Settings</h2>
@@ -78,6 +93,7 @@
 <tr><td><code>CC_DOCKER</code></td><td><code>1</code> shows the container list. The collector also needs access to <code>/var/run/docker.sock</code>, which is full control of Docker on that machine.</td></tr>
 <tr><td><code>CC_ALERT_URL</code></td><td>Where alerts are sent.</td></tr>
 <tr><td><code>CC_DISK_ALERT_PERCENT</code></td><td>How full a disk may get before it counts as a problem. The default is 95.</td></tr>
+<tr><td><code>CC_DOWNLOAD_FREE_GB</code></td><td>How many gigabytes a download or media drive must have free. The default is 50.</td></tr>
 <tr><td><code>CC_HOST_NAME</code></td><td>The name shown for this machine under NAS health.</td></tr>
 <tr><td><code>CC_AGENT_TOKEN</code></td><td>Lets other NAS boxes report here. Use at least 16 characters.</td></tr>
 <tr><td><code>CC_SOURCE_IP</code></td><td>On another NAS with two network ports: the address to report from.</td></tr>
@@ -97,6 +113,7 @@
 <dt>No containers appear</dt><dd>Set <code>CC_DOCKER</code> to <code>1</code> and add the <code>docker.sock</code> line to the collector.</dd>
 <dt>“Port is already allocated” when starting</dt><dd>Another app uses that port. Change the left number in the <code>ports</code> line.</dd>
 <dt>A NAS does not appear, or says “not reporting”</dt><dd>Look at the log of <code>command-center-agent</code> on that NAS. It says why it could not report. If it says <code>timed out</code> and that NAS has two network ports, set <code>CC_SOURCE_IP</code> there to its other address.</dd>
+<dt>An app under Connected apps is red</dt><dd>It says why. “Could not connect” means the address is wrong: set its <code>_URL</code> setting. “Not accepted” means the key or password is wrong. If a password contains <code>$</code>, write it as <code>$$</code>.</dd>
 <dt>The test alert does not arrive</dt><dd>Check that the topic name in the app and in <code>CC_ALERT_URL</code> match exactly.</dd>
 </dl>
 <p>Still stuck? <a href="https://github.com/gmwestrup/homelab-command-center/issues" target="_blank" rel="noopener noreferrer">Report it on GitHub</a>. Leave out real addresses, device names and passwords.</p></section>

@@ -6,6 +6,7 @@ database: the page leaves a request, and the collector picks it up within second
 
 from __future__ import annotations
 
+import json
 import sys
 import threading
 import time
@@ -13,14 +14,16 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from . import identity
+from . import identity, media
 from .alerts import (
     Alerter,
     deliver,
     update_container_alerts,
     update_device_alerts,
     update_host_alerts,
+    update_media_alerts,
     update_service_alerts,
+    update_warranty_alerts,
 )
 from .containers import ContainerError, parse_docker_ps, read_docker_ps
 from .db import Database, utcnow
@@ -105,7 +108,10 @@ class Collector:
     docker: bool = False
     alerter: Alerter | None = None
     disk_limit: float = 95
+    apps: list = field(default_factory=list)
+    free_limit: float = 50e9
     _last_seen: frozenset | None = None
+    _media_at: float = 0.0
 
     def _containers(self) -> None:
         try:
@@ -130,6 +136,23 @@ class Collector:
         except (DiscoveryError, ValueError) as exc:
             print(f"scan: {exc}", file=sys.stderr)
 
+    def _media(self) -> None:
+        if not self.apps:
+            self.db.take_meta("media")
+            return
+        meta = self.db.all_meta()
+        titles = json.loads(meta.get("media_titles") or "{}")
+        known = len(titles)
+        data = media.snapshot(self.apps, self.db.list_containers(), json.loads(meta.get("media") or "{}"),
+                              titles, self.free_limit)
+        self.db.set_meta("media", json.dumps(data))
+        if len(titles) != known:
+            self.db.set_meta("media_titles", json.dumps(dict(list(titles.items())[-2000:])))
+        self._media_at = time.monotonic()
+        for app in data["apps"].values():
+            if app["error"]:
+                print(f"{app['label']}: {app['error']}", file=sys.stderr, flush=True)
+
     def cycle(self, scan: bool = True) -> None:
         for row in run_checks(self.db):
             if row["status"] == "down":
@@ -141,6 +164,9 @@ class Collector:
             self._containers()
         if scan and self.networks:
             self._scan()
+        self._media()
+        update_media_alerts(self.db)
+        update_warranty_alerts(self.db)
         report = read_health(host_name(), self.interval)
         if report:
             report["address"] = local_address()
@@ -152,6 +178,9 @@ class Collector:
     def _requests(self) -> None:
         if self.db.take_meta("request_check"):
             self.cycle(scan=False)
+        # An open Downloads page asks for fresh numbers. Alerts stay with the regular cycle.
+        if self.db.take_meta("request_media") and time.monotonic() - self._media_at > 10:
+            self._media()
         if self.db.take_meta("request_alert_test"):
             result = "Alerts are not set up. Set CC_ALERT_URL."
             if self.alerter:

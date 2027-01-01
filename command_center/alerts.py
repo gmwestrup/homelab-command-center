@@ -14,11 +14,13 @@ import re
 import sys
 import urllib.request
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
+from . import media
 from .db import Database
 
+WARRANTY_DAYS = 30
 GROUP_OVER = 3  # more new alerts than this at once are sent as one message
 DOWN_CHECKS = 2  # failed checks in a row before an alert, so one hiccup stays quiet
 
@@ -134,6 +136,33 @@ def update_host_alerts(db: Database, disk_limit: float) -> None:
             db.open_alert(key, message)
 
 
+def update_media_alerts(db: Database) -> None:
+    open_keys = db.open_alerts()
+    for key, (_, message) in media.problems(_media_data(db)).items():
+        if key not in open_keys:
+            db.open_alert(key, message)
+
+
+def _media_data(db: Database) -> dict:
+    return json.loads(db.all_meta().get("media") or "{}")
+
+
+def _warranties(db: Database) -> dict[str, str]:
+    """Warranties that end within the next 30 days. Older ones are not news."""
+    today = datetime.now().date()
+    last = (today + timedelta(days=WARRANTY_DAYS)).isoformat()
+    with db.connect() as conn:
+        rows = conn.execute("SELECT id, name, warranty_end FROM assets WHERE status != 'Retired' "
+                            "AND warranty_end BETWEEN ? AND ?", (today.isoformat(), last)).fetchall()
+    return {f"warranty:{r['id']}|{r['warranty_end']}": f"The warranty for {r['name']} ends on {r['warranty_end']}"
+            for r in rows}
+
+
+def update_warranty_alerts(db: Database) -> None:
+    for key, message in _warranties(db).items():
+        db.open_alert(key, message)
+
+
 def _last_is_up(db: Database, name: str) -> bool:
     history = db.service_history(name, 1)
     return bool(history) and history[0]["status"] == "up"
@@ -161,7 +190,13 @@ def deliver(db: Database, alerter: Alerter | None, disk_limit: float = 95) -> No
     open_alerts = db.open_alerts()
     current = host_problems(db, disk_limit, open_alerts)
 
+    downloads = _media_data(db)
+    stuck = media.problems(downloads)
+    app_errors = {k: a["error"] for k, a in downloads.get("apps", {}).items()}
+    warranties = _warranties(db)
+
     problems: list[tuple[str, str]] = []
+    reminders: list[tuple[str, str]] = []
     solved: list[tuple[str, str]] = []
     for key, alert in open_alerts.items():
         kind, _, name = key.partition(":")
@@ -169,6 +204,18 @@ def deliver(db: Database, alerter: Alerter | None, disk_limit: float = 95) -> No
             gone = name.split("|", 1)[0] not in host_names
             recovered = key not in current
             good_news = f"No longer a problem: {alert['message']}"
+        elif kind == "media":
+            app = name.partition(":")[0]
+            gone = not downloads or (app in media.KINDS and app not in app_errors)
+            recovered = key not in stuck
+            good_news = f"No longer a problem: {alert['message']}"
+        elif kind == "warranty":
+            # It is a reminder: sent once, and quietly forgotten when the date has passed.
+            if key not in warranties:
+                db.close_alert(key)
+            elif alerter and not alert["sent"]:
+                reminders.append((key, alert["message"]))
+            continue
         elif kind == "device":
             gone = name not in devices
             recovered = not gone and _last_is_up(db, f"asset:{name}")
@@ -189,7 +236,8 @@ def deliver(db: Database, alerter: Alerter | None, disk_limit: float = 95) -> No
         elif alerter and not alert["sent"]:
             problems.append((key, alert["message"]))
 
-    for title, items, finish in (("Problem", problems, db.mark_alert_sent), ("Recovered", solved, db.close_alert)):
+    for title, items, finish in (("Problem", problems, db.mark_alert_sent), ("Reminder", reminders, db.mark_alert_sent),
+                                 ("Recovered", solved, db.close_alert)):
         # A group is sent and noted as a whole. Otherwise one at a time, so that a failure
         # halfway does not repeat the ones that got through.
         batches = [items] if len(items) > GROUP_OVER else [[item] for item in items]

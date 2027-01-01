@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from command_center import __version__, identity, register  # noqa: E402
 from command_center.app import AppConfig, create_server  # noqa: E402
-from command_center import health  # noqa: E402
+from command_center import health, media  # noqa: E402
 from command_center.alerts import host_problems, make_alerter, update_device_alerts, update_host_alerts, update_container_alerts, update_service_alerts, deliver  # noqa: E402
 from command_center.collector import Collector, collector_is_running, run_checks, run_device_checks  # noqa: E402
 from command_center.containers import describe, parse_docker_ps, published_ports  # noqa: E402
@@ -737,6 +737,175 @@ def test_reports_can_leave_from_a_chosen_address():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def _media_rig():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import fake_apps
+
+    fake = fake_apps.FakeApps()
+    env = {info.secret: fake_apps.LOGIN if info.secret.endswith("_LOGIN") else fake_apps.KEY for info in media.KINDS.values()}
+    env |= {info.secret.rsplit("_", 1)[0] + "_URL": fake.urls[kind] for kind, info in media.KINDS.items()}
+    return fake, env
+
+
+def _later(minutes):
+    from datetime import datetime, timedelta, timezone
+    return datetime.now(timezone.utc) + timedelta(minutes=minutes)
+
+
+def test_downloads_are_followed_across_apps():
+    fake, env = _media_rig()
+    try:
+        data = media.snapshot(media.load_apps(env), [], {}, titles := {}, 50e9)
+        assert {k: a["error"] for k, a in data["apps"].items()} == dict.fromkeys(media.KINDS, "")
+        items = {i["title"]: i for i in data["items"]}
+        assert set(items) == {"Paper Lanterns (2031)", "Quiet Harbor (2031)", "Glass Orchard (2031)", "Example Show S02 (8 episodes)",
+                              "a manual download", "unpacking.now", "broken by hand", "Winter Atlas (2032)", "Other Show (2030)"}
+        steps = {t.split(" (")[0]: i["step"] for t, i in items.items()}
+        assert steps["Paper Lanterns"] == "downloading" and items["Paper Lanterns (2031)"]["percent"] == 62
+        assert items["Paper Lanterns (2031)"]["requested"]  # joined with its request, NOT listed twice
+        assert steps["Glass Orchard"] == "waiting" and steps["Example Show S02"] == "waiting" and steps["Winter Atlas"] == "requested"
+        stuck = {t: i["reason"] for t, i in items.items() if i["problem"]}
+        # Copper Road also failed, but Radarr knows and looks for another: NOT a problem for a person.
+        assert set(stuck) == {"Quiet Harbor (2031)", "broken by hand"}
+        assert "eligible for import" in stuck["Quiet Harbor (2031)"] and "password" in stuck["broken by hand"]
+        recent = {(r["app"], r["title"], r["step"]) for r in data["recent"]}
+        assert recent == {("radarr", "Morning Tide (2031)", "added"), ("radarr", "Copper Road (2031)", "failed"),
+                          ("sonarr", "Example Show S02 (2 episodes)", "added"), ("lidarr", "The Examples - Sample Songs", "added"),
+                          ("audiobookshelf", "The Long Shelf - A. N. Author", "added"), ("calibre", "Field Notes - B. Writer", "added"),
+                          ("plex", "Example Show - Season 2", "added")}
+        assert data["newest_books"] == ["Tides & Time - C. Scribe"]
+        assert data["apps"]["radarr"]["notes"] == ["Indexers unavailable due to failures: Example"]
+        assert [f["path"] for f in data["folders"] if f["low"]] == ["/tv"]
+        assert len(titles) == 3 and {m for _, m, _ in fake.requests} == {"GET"}
+        import fake_apps
+        assert fake_apps.KEY not in json.dumps(data) and "pass:word" not in json.dumps(data)
+        assert fake_apps.KEY not in repr(media.load_apps(env))
+    finally:
+        fake.close()
+
+
+def test_stuck_downloads_alert_once_and_an_unreachable_app_solves_nothing():
+    from command_center.alerts import update_media_alerts
+
+    fake, env = _media_rig()
+    db, alerter, apps = fresh_db(), FakeAlerter(), media.load_apps(env)
+    data = {}
+
+    def cycle(minutes):
+        nonlocal data
+        data = media.snapshot(apps, [], data, {}, 10e9, now=_later(minutes))
+        db.set_meta("media", json.dumps(data))
+        update_media_alerts(db)
+        deliver(db, alerter)
+        return [f"{t}: {m}" for t, m in alerter.sent]
+
+    try:
+        fake.answers["sabnzbd"]["history"]["history"]["slots"] = []
+        assert cycle(0) == [] and cycle(0.5) == []  # a page refresh must NOT count as a second look
+        assert len(cycle(5)) == 1 and "Radarr: Quiet Harbor (2031) is stuck" in alerter.sent[0][1]
+        assert len(cycle(10)) == 1
+        good = fake.answers["radarr"]
+        fake.answers["radarr"] = {}
+        assert len(cycle(15)) == 1 and "error 404" in data["apps"]["radarr"]["error"]
+        fake.answers["radarr"] = good | {"queue": {"records": good["queue"]["records"][:1]}}
+        assert cycle(20)[1].startswith("Recovered: No longer a problem")
+        # Paper Lanterns has shown the same progress for over an hour.
+        assert len(cycle(62)) == 2
+        assert "Paper Lanterns (2031) is stuck. The download has not moved" in cycle(67)[2]
+        fake.answers["sabnzbd"]["queue"]["queue"]["paused"] = True
+        assert cycle(140)[3].startswith("Recovered")  # paused on purpose is NOT stuck
+    finally:
+        fake.close()
+
+
+def test_media_settings_and_addresses():
+    for bad in ({"CC_CALIBRE_LOGIN": "nopassword"}, {"CC_RADARR_KEY": "k", "CC_RADARR_URL": "radarr:7878"},
+                {"CC_RADARR_KEY": "two\nlines"}, {"CC_RADARR_KEY": "k", "CC_RADARR_URL": "http://user:pw@host"}):
+        try:
+            media.load_apps(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {bad}")
+    assert media.load_apps({"CC_RADARR_URL": "http://127.0.0.1:1"}) == []  # no key: not switched on
+
+    def box(image, ports):
+        return {"image": image, "ports": ports, "state": "running"}
+
+    boxes = [box("lscr.io/linuxserver/radarr:latest", "0.0.0.0:7979->7878/tcp, [::]:7979->7878/tcp"),
+             box("crocodilestick/calibre-web-automated:latest", "0.0.0.0:8083->8083/tcp"),
+             box("ghcr.io/linuxserver/calibre:latest", "3000-3001/tcp, 0.0.0.0:7080->8080/tcp, 0.0.0.0:7081->8081/tcp"),
+             box("ghcr.io/advplyr/audiobookshelf:latest", "0.0.0.0:13378->80/tcp"),
+             box("ghcr.io/gmwestrup/abs-duplicate-finder", "0.0.0.0:5057->5057/tcp"),
+             box("lscr.io/linuxserver/sonarr", "")]
+    found = {kind: media.find_url(media.App(kind, "k"), boxes).rsplit(":", 1)[1]
+             for kind in ("radarr", "sonarr", "cwa", "calibre", "audiobookshelf", "sabnzbd")}
+    assert found == {"radarr": "7979", "sonarr": "8989", "cwa": "8083", "calibre": "7081", "audiobookshelf": "13378", "sabnzbd": "8080"}
+
+
+def test_media_errors_never_repeat_the_key_or_follow_redirects():
+    fake, env = _media_rig()
+    import fake_apps
+    try:
+        fake.answers["radarr"]["queue"] = (302, fake.urls["sonarr"] + "/stolen")
+        fake.answers["sonarr"]["queue"] = "<html>not json</html>"
+        fake.answers["seerr"]["request?failed"] = {"results": "odd"}
+        env |= {"CC_LIDARR_KEY": "wrong-key-1", "CC_SABNZBD_KEY": "wrong-key-2", "CC_CALIBRE_LOGIN": "a:wrong-key-3", "CC_PLEX_URL": "http://127.0.0.1:9"}
+        data = media.snapshot(media.load_apps(env), [], {}, {}, 1)
+        errors = {k: a["error"] for k, a in data["apps"].items()}
+        assert "CC_LIDARR_KEY" in errors["lidarr"] and "CC_SABNZBD_KEY" in errors["sabnzbd"] and "user name" in errors["calibre"]
+        assert "different address" in errors["radarr"] and "as expected" in errors["sonarr"] and "connect" in errors["plex"]
+        assert errors["audiobookshelf"] == errors["cwa"] == ""
+        assert "wrong-key" not in json.dumps(data) and not any("stolen" in path for _, _, path in fake.requests)
+    finally:
+        fake.close()
+
+
+def test_downloads_page_and_refresh():
+    fake, env = _media_rig()
+    db = fresh_db()
+    server = _serve(AppConfig(db=db))
+    try:
+        assert json.loads(_request(server, "GET", "/api/media")[1])["data"] is None
+        collector = Collector(db=db, apps=media.load_apps(env))
+        collector._requests()
+        assert db.all_meta().get("media") is None  # nobody asked
+        assert _request(server, "POST", "/api/media/refresh")[0] == 202
+        collector._requests()
+        answer = json.loads(_request(server, "GET", "/api/media")[1])
+        assert len(answer["data"]["items"]) == 9
+        asked = len(fake.requests)
+        _request(server, "POST", "/api/media/refresh")
+        collector._requests()
+        assert len(fake.requests) == asked  # asked again too soon: the apps are left alone
+        for path in ("/downloads", "/downloads.js"):
+            assert _request(server, "GET", path)[0] == 200
+        Collector(db=db)._media()
+        assert json.loads(_request(server, "GET", "/api/media")[1])["data"] is None
+    finally:
+        server.shutdown()
+        server.server_close()
+        fake.close()
+
+
+def test_warranty_reminder_is_sent_once():
+    from datetime import date, timedelta
+
+    from command_center.alerts import update_warranty_alerts
+
+    db, alerter = fresh_db(), FakeAlerter()
+    day = lambda n: (date.today() + timedelta(days=n)).isoformat()
+    for name, end, status in (("NAS", day(10), "Active"), ("Later", day(60), "Active"), ("Over", day(-5), "Active"), ("Gone", day(10), "Retired")):
+        register.put(db, {"name": name, "warranty_end": end, "status": status})
+    for _ in range(3):
+        update_warranty_alerts(db)
+        deliver(db, alerter)
+    assert alerter.sent == [("Reminder", f"The warranty for NAS ends on {day(10)}")]
+    nas = next(a for a in register.all_assets(db) if a["name"] == "NAS")
+    register.put(db, nas | {"warranty_end": day(400)}, nas["id"])
+    deliver(db, alerter)
+    assert len(alerter.sent) == 1 and db.open_alerts() == {}
 
 
 def main() -> int:
