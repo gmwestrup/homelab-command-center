@@ -185,6 +185,107 @@ def places(containers: Any, volumes: list[dict[str, Any]], proc: Path = PROC, ro
     return sorted(found, key=lambda p: (p["app"].lower(), not p["work"], p["folder"]))
 
 
+def shared_folders(volumes: list[dict[str, Any]], proc: Path = PROC, root: Path = HOST) -> tuple[list[dict[str, str]], list[str]]:
+    """(the shared folders in /share with their volume, folders ending in .old that were left after moving an app)."""
+    try:
+        names = sorted(os.listdir(f"{root}/share"))[:200]
+    except OSError:
+        names = []
+    row = {"Names": ["x"], "Mounts": [{"Source": f"/share/{n}", "Destination": "/x"} for n in names]}
+    shares = [{"path": p["folder"], "volume": p["volume"]} for p in places([row], volumes, proc, root) if p["volume"]]
+    left = []
+    for share in shares:
+        for folder in (share["path"], f"{share['path']}/Docker"):
+            if APP_FOLDER.search(folder + "/"):
+                try:
+                    left += [f"{folder}/{n}" for n in sorted(os.listdir(f"{root}{resolve(folder, root)}")) if n.endswith(".old")]
+                except OSError:
+                    pass
+    return shares, left[:200]
+
+
+# Moving apps to an SSD --------------------------------------------------------------
+
+DOCKERS_OWN = re.compile(r"/(docker_lib|docker)/volumes/[^/]+/_data(/|$)")
+
+
+def _inside(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
+
+
+def _whole_folder(folders: list[str], others: list[str]) -> str:
+    """The folder that holds all of an app's folders and nothing of another app, such as /share/Docker/Radarr."""
+    top = os.path.commonpath(folders).replace(os.sep, "/")
+    base = [m.end() - 1 for m in APP_FOLDER.finditer(top + "/")]
+    if not base:
+        return top
+    # Climb, but stay below the folder that all apps share.
+    while (above := top.rpartition("/")[0]) and len(above) > base[-1] and not any(_inside(o, above) for o in others):
+        top = above
+    return top
+
+
+def _new_name(root: str, app: str) -> str:
+    """Where it goes below the new Docker folder: the same place as before, or a name that no other app can have."""
+    match = None
+    for match in APP_FOLDER.finditer(root + "/"):
+        pass
+    rest = root[match.end():] if match else ""
+    return rest or f"{app}-{root.rpartition('/')[2]}"
+
+
+def moves(host: dict[str, Any]) -> list[dict[str, Any]]:
+    """For every app with settings on spinning drives: which folder to move, and what uses it."""
+    kinds = {v["name"]: v.get("kind", "") for v in host["volumes"]}
+    rows = host.get("places") or []
+    found = []
+    for app in sorted({p["app"] for p in rows}, key=str.lower):
+        work = [p for p in rows if p["app"] == app and p["work"] and kinds.get(p["volume"]) in ("hdd", "mixed")]
+        own = [p["folder"] for p in work if DOCKERS_OWN.search(p["folder"])]
+        folders = [p["folder"] for p in work if p["folder"] not in own]
+        if not work:
+            continue
+        groups: dict[str, list[str]] = {}
+        for folder in folders:  # an app can have folders in more than one place
+            match = APP_FOLDER.search(folder + "/")
+            groups.setdefault(folder[:match.end()] if match else folder, []).append(folder)
+        others = [p["folder"] for p in rows if p["app"] != app]
+        # A folder that two containers of one app use together is not a reason to stop climbing.
+        apart = [o for o in others if not any(_inside(o, f) or _inside(f, o) for f in folders)]
+        roots = [_whole_folder(group, apart) for group in groups.values()]
+        found.append({
+            "app": app, "roots": roots, "names": [_new_name(r, app) for r in roots], "own": len(own),
+            "folders": sorted({p["folder"] for p in rows if any(_inside(p["folder"], r) for r in roots)}),
+            "with": sorted({p["app"] for p in rows if p["app"] != app and any(_inside(p["folder"], r) for r in roots)}, key=str.lower),
+            "media": any(not p["work"] and any(_inside(p["folder"], r) for r in roots) for p in rows if p["app"] == app)})
+    return found
+
+
+def targets(host: dict[str, Any]) -> list[dict[str, Any]]:
+    """Where apps can go: the SSD volumes, the one with the most room first."""
+    shares = host.get("shares") or []
+    found = []
+    for volume in host["volumes"]:
+        if volume.get("kind") == "ssd":
+            here = [s["path"] for s in shares if s["volume"] == volume["name"]]
+            named = [s for s in here if s.rpartition("/")[2].lower() == volume["name"].lower()]
+            docker = [s for s in here if APP_FOLDER.search(s + "/")]
+            base = docker[0] if docker else f"{(named or here or ['/' + volume['name']])[0]}/Docker"
+            found.append({"volume": volume["name"], "folder": base, "free": volume["free"], "protected": protected(host, volume)})
+    return sorted(found, key=lambda t: -t["free"])
+
+
+def protected(host: dict[str, Any], volume: dict[str, Any]) -> bool | None:
+    """True when the volume survives the failure of one drive. None when that is not known."""
+    if host.get("drives") is None:
+        return None
+    members = [d for d in host["drives"] if volume["name"] in d["volumes"] and not d["cache"]]
+    if not members:
+        return None
+    # Some NAS boxes call a volume with a single drive RAID 1. That mirrors nothing.
+    return len(members) >= 2 and bool(volume.get("raid")) and volume["raid"]["level"] in ("raid1", "raid4", "raid5", "raid6", "raid10")
+
+
 # What it means ------------------------------------------------------------------------
 
 def advice(host: dict[str, Any]) -> str:
@@ -239,6 +340,9 @@ def overview(db: Database, now: datetime | None = None) -> list[dict[str, Any]]:
     now = now or datetime.now(timezone.utc)
     slow = {(s["host"], s["name"]) for s in lasting_slow(db.all_meta(), now)}
     return [{"name": h["name"], "seen_at": h["seen_at"], "advice": advice(h), "places": h.get("places") or [],
-             "volumes": [{k: v.get(k) for k in ("name", "percent", "total", "free", "raid", "kind")} for v in h["volumes"]],
+             "volumes": [{k: v.get(k) for k in ("name", "percent", "total", "free", "raid", "kind")} | {
+                 "protected": protected(h, v), "drives": sum(v["name"] in d["volumes"] and not d["cache"] for d in h.get("drives") or [])} for v in h["volumes"]],
+             "moves": moves(h), "targets": targets(h), "left": h.get("left") or [],
+             "done": len({p["app"] for p in h.get("places") or [] if p["work"]} - {m["app"] for m in moves(h)}),
              "drives": [d | {"slow": (h["name"], d["name"]) in slow} for d in h.get("drives") or []],
              "known": h.get("drives") is not None} for h in db.list_hosts()]

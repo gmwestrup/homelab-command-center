@@ -176,6 +176,7 @@ def read_health(name: str, interval: int, docker: bool = False) -> dict[str, Any
     busy = measure(docker)
     found = volumes()
     drives.describe_volumes(found)
+    shares, left = drives.shared_folders(found)
     rows = _docker("/containers/json?all=true", os.environ.get("DOCKER_HOST", "") or SOCKET) if docker else []
     mem = memory()
     cpu_temp, drive_temp = temperatures()
@@ -186,6 +187,7 @@ def read_health(name: str, interval: int, docker: bool = False) -> dict[str, Any
         "cpu_temp": cpu_temp, "drive_temp": drive_temp,
         "uptime": float(uptime[0]) if uptime else None, "volumes": found,
         "drives": METER.read(found), "places": drives.places(rows, found),
+        "shares": shares, "left": left,
     })
 
 
@@ -246,6 +248,9 @@ def clean_report(data: Any) -> dict[str, Any]:
          "volume": _text(p.get("volume"), 60).replace("|", "/"), "work": p.get("work") is True}
         for p in data["places"][:1000] if isinstance(p, dict) and _text(p.get("app"), 120)
     ] if isinstance(data.get("places"), list) else []
+    report["shares"] = [{"path": _text(s.get("path"), 300), "volume": _text(s.get("volume"), 60).replace("|", "/")}
+                        for s in (data.get("shares") if isinstance(data.get("shares"), list) else [])[:200] if isinstance(s, dict)]
+    report["left"] = [_text(f, 300) for f in (data.get("left") if isinstance(data.get("left"), list) else [])[:200] if isinstance(f, str)]
     for volume in data.get("volumes", [])[:64]:
         if not isinstance(volume, dict):
             continue

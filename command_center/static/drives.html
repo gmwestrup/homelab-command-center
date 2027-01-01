@@ -5,4 +5,10 @@
 <div id="notice" class="notice" role="status" hidden></div>
 <div class="drives-filter"><label>Find an app or folder<input id="search" type="search" placeholder="Name, folder, volume…"></label><label class="check"><input type="checkbox" id="media"> Also show media folders</label></div>
 <div id="hosts"></div>
+<dialog id="move-dialog" aria-labelledby="move-title"><div class="dialog-header"><h2 id="move-title"></h2><button type="button" id="move-close">Close</button></div>
+<p id="move-warning" class="move-warning"></p>
+<div class="move-where"><label>Move to<select id="move-volume"></select></label><label>Folder<input id="move-to" maxlength="250" spellcheck="false"></label></div>
+<p id="move-note" class="sub"></p><p id="move-error" class="dialog-error" role="alert"></p><p id="move-own" class="sub"></p>
+<p class="muted">Command Center only shows the steps. You run them over SSH on the NAS.</p>
+<ol id="move-steps"></ol></dialog>
 <footer>Homelab Command Center</footer></main></body></html>

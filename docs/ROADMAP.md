@@ -56,10 +56,14 @@
 - Certificates that end soon
 - Weekly summary
 
-## 1.1.0 (this release)
+## 1.1.0
 - Drives: what each is used for, and whether one is slow
 - Which apps keep their files on spinning drives
 - Restore a backup from the page
+
+## 1.2.0 (this release)
+- The steps to move an app to an SSD
+- Whether a volume survives a failed drive
 
 ## Later
 - Read-only adapters for routers and switches that offer a supported API, verified per model

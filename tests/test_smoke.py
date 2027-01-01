@@ -1908,6 +1908,63 @@ def test_where_apps_keep_their_files():
     assert drives.advice(machine | {"places": [p for p in places if p["app"] == "photos-db"]}) == ""
 
 
+def _place(app, folder, volume="volume1", work=True):
+    return {"app": app, "folder": folder, "inside": "/config", "volume": volume, "work": work}
+
+
+def test_how_to_move_an_app():
+    from command_center import drives
+
+    drive = lambda name, volume, ssd=False, cache=False: {"name": name, "ssd": ssd, "cache": cache, "volumes": [volume], "wait": 1, "ops": 1}
+    raid = lambda level: {"level": level, "missing": 0, "action": ""}
+    volume = lambda name, kind, free, level="raid1": {"name": name, "kind": kind, "free": free, "total": 2e12, "percent": 1, "raid": raid(level) if level else None}
+    host = {"name": "NAS", "seen_at": utcnow(), "volumes": [volume("volume1", "hdd", 1e12), volume("volume2", "ssd", 1e11), volume("volume3", "ssd", 9e11), volume("usb", "hdd", 1e12, None)],
+            "drives": [drive("sda", "volume1"), drive("nvme0n1", "volume2", True), drive("nvme1n1", "volume3", True), drive("nvme2n1", "volume3", True), drive("sdb", "usb")],
+            "shares": [{"path": "/share/Docker", "volume": "volume1"}, {"path": "/share/Media", "volume": "volume2"}, {"path": "/share/Volume2", "volume": "volume2"}],
+            "places": [
+                _place("films", "/share/Docker/Films/config"), _place("films", "/share/Media/Films", "volume2", False),
+                _place("office", "/share/Docker/Office/One/data"), _place("office", "/share/Docker/Office/One/db"),
+                _place("office-2", "/share/Docker/Office/Two/db"),
+                _place("web", "/share/Docker/Panel/config"), _place("worker", "/share/Docker/Panel/config"),
+                _place("tunnel", "/share/Docker/Tunnel/token.txt"), _place("loader", "/share/Docker/Loader/config"), _place("loader", "/share/Docker/Loader/complete", work=False),
+                _place("hidden", "/volume1/.@plugins/docker-ce/docker_lib/volumes/x_db/_data"),
+                _place("flat", "/volume1/settings/flat"), _place("done", "/share/Volume2/Docker/done/config", "volume2")]}
+    plans = {m["app"]: m for m in drives.moves(host)}
+    # Each app's whole folder, and NEVER one that holds another app.
+    assert {a: m["roots"] for a, m in plans.items()} == {
+        "films": ["/share/Docker/Films"], "office": ["/share/Docker/Office/One"], "office-2": ["/share/Docker/Office/Two"], "web": ["/share/Docker/Panel"],
+        "worker": ["/share/Docker/Panel"], "tunnel": ["/share/Docker/Tunnel"], "loader": ["/share/Docker/Loader"], "hidden": [], "flat": ["/volume1/settings/flat"]}
+    # They keep their place below the Docker folder, and anything else gets a name that cannot clash.
+    assert [plans[a]["names"] for a in ("films", "office", "flat")] == [["Films"], ["Office/One"], ["flat-flat"]]
+    assert plans["web"]["with"] == ["worker"] and plans["films"]["with"] == [] and plans["hidden"]["own"] == 1
+    assert plans["loader"]["media"] and plans["loader"]["folders"] == ["/share/Docker/Loader/complete", "/share/Docker/Loader/config"] and not plans["films"]["media"]
+    # RAID 1 with a single drive, as some NAS boxes call it, protects nothing.
+    assert [(t["volume"], t["folder"], t["protected"]) for t in drives.targets(host)] == [
+        ("volume3", "/volume3/Docker", True), ("volume2", "/share/Volume2/Docker", False)]
+    assert [drives.protected(host, v) for v in host["volumes"]] == [False, False, True, False]
+    assert drives.protected(host | {"drives": None}, host["volumes"][0]) is None
+    cached = host | {"drives": [drive("sda", "volume1"), drive("nvme0n1", "volume1", True, True)]}
+    assert drives.protected(cached, host["volumes"][0]) is False  # a cache is NOT a second copy
+    db = fresh_db()
+    from command_center import health
+
+    db.save_host(health.clean_report(host | {"left": ["/share/Docker/Old.old", 5], "volumes": [v | {"used": 1} for v in host["volumes"]]}), "local", utcnow())
+    seen, = drives.overview(db)
+    assert seen["done"] == 1 and len(seen["moves"]) == 9 and seen["left"] == ["/share/Docker/Old.old"] and seen["volumes"][2]["drives"] == 2
+
+    if sys.platform.startswith("linux"):
+        sys_root, proc, root = _fake_nas(Path(tempfile.mkdtemp()))
+        (root / "share" / "Docker").symlink_to("/volume1/Docker")
+        (root / "share" / "Volume2").symlink_to("/volume2")
+        (root / "volume1" / "Docker" / "radarr.old").mkdir()
+        found = _volumes()
+        drives.describe_volumes(found, sys_root)
+        shares, left = drives.shared_folders(found, proc, root)
+        assert shares == [{"path": "/share/Docker", "volume": "volume1"}, {"path": "/share/Volume2", "volume": "volume2"}]
+        assert left == ["/share/Docker/radarr.old"]
+        assert drives.shared_folders(found, proc, root / "nothing") == ([], [])
+
+
 def test_restoring_a_backup():
     from command_center.backup import backup_bytes
 

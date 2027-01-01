@@ -124,6 +124,15 @@
 <section class="panel" id="drives"><h2>Drives</h2>
 <p><a href="/drives">Drives</a> shows what each drive is used for, how busy it is, and how long it takes to answer. Spinning drives usually answer within 5 to 30 milliseconds, and SSDs within 1.</p>
 <p><strong>Where your apps keep their files</strong> tells you which ones depend on spinning drives. Settings, databases and temporary files profit most from an SSD. Movies, music and photos do not need one.</p>
+<h3>Move an app to an SSD</h3>
+<ol><li>Next to the app, choose <strong>How to move it</strong>.</li>
+<li>Choose the volume. The folder is filled in, and you can change it.</li>
+<li>Follow the steps. You stop the app, copy its folder over SSH, change the paths in its stack, and start it again.</li>
+<li>When it works, put the old folder aside. It is listed on this page as an old copy until you delete it.</li></ol>
+<p>Command Center never moves or deletes anything itself. Within a few minutes, the app is shown with SSD.</p>
+<h3>“If a drive fails”</h3>
+<p><strong>Protected</strong> means that the volume has a second copy or spare information on another drive. <strong>Data is lost</strong> means that it does not. Some NAS boxes call a volume with one drive RAID 1, but there is nothing to mirror to. Keep a backup of those volumes. A protected volume needs one too, because RAID does not help when a file is deleted or changed.</p>
+<h3>Slow drives</h3>
 <p>“Slower than the others” means that one drive takes at least three times as long as the rest of its volume. It can be the first sign of a failing drive, so check its health in the settings of your NAS. Command Center cannot read those health values itself.</p></section>
 
 <section class="panel" id="trends"><h2>Trends</h2>

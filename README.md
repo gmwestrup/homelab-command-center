@@ -7,7 +7,7 @@
 
 # Homelab Command Center
 
-![Version](https://img.shields.io/badge/version-1.1.0-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
+![Version](https://img.shields.io/badge/version-1.2.0-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
 
 Know what you own. Know where it is. Know what is running.
 
@@ -144,6 +144,8 @@ For a weekly summary as a message, set up alerts and set `CC_WEEKLY_SUMMARY` to 
 ## Drives
 
 The **Drives** page needs no settings of its own. To list where your apps keep their files, the collector or agent needs `CC_DOCKER=1`, the Docker socket, and the NAS mounted at `/host`.
+
+For an app on a spinning drive, **How to move it** shows the commands to copy its folder to an SSD, and the lines to change in its stack. You run them yourself. The page also shows how many apps are done.
 
 Command Center does not read S.M.A.R.T. values, because that takes full control over the drives. Check the health of your drives in the settings of your NAS too.
 

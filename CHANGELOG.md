@@ -7,6 +7,16 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2027-01-01
+
+### Added
+- **How to move it** on the Drives page: the exact commands and stack changes to move an app from a spinning drive to an SSD. Command Center only shows them and never moves anything itself.
+- How many apps have their settings on SSDs, and which old copies are left after moving.
+- Whether each volume survives a failed drive.
+
+### Fixed
+- A volume with a single drive was shown as RAID 1, because some NAS boxes call it that. It now says that there is no second copy.
+
 ## [1.1.0] - 2027-01-01
 
 ### Added
@@ -182,7 +192,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 - Login uses HTTP Basic over plain HTTP. Use HTTPS in front of it on untrusted networks.
 - The Windows program is not code-signed, so Windows may warn about it the first time.
 
-[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/gmwestrup/homelab-command-center/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/gmwestrup/homelab-command-center/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.9.1...v1.0.0
 [0.9.1]: https://github.com/gmwestrup/homelab-command-center/compare/v0.9.0...v0.9.1

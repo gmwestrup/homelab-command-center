@@ -1,3 +1,3 @@
 """Homelab Command Center: inventory, service checks and container status for a homelab."""
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
