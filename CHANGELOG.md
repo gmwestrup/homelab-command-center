@@ -7,6 +7,16 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2027-01-01
+
+### Added
+- Trends page: processor, memory and temperature of each NAS over a day, a week, a month or a year.
+- When each disk will be full at the pace of the last 30 days. The Home page warns when that is less than six weeks away.
+- The last 7 days on the Trends page: outages, disks, downloads, new devices, and what ends soon. Set `CC_WEEKLY_SUMMARY` to get it as a message every week.
+- Certificates: the Status page shows when the certificate of each https service ends, with a reminder before it does.
+- Labels with a QR code for your assets, for Avery 5160 and 5163 sheets and for label printers. Scanning one opens the record.
+- Screenshots in the README.
+
 ## [0.9.1] - 2027-01-01
 
 ### Fixed
@@ -164,7 +174,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 - Login uses HTTP Basic over plain HTTP. Use HTTPS in front of it on untrusted networks.
 - The Windows program is not code-signed, so Windows may warn about it the first time.
 
-[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/gmwestrup/homelab-command-center/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.9.1...v1.0.0
 [0.9.1]: https://github.com/gmwestrup/homelab-command-center/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/gmwestrup/homelab-command-center/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/gmwestrup/homelab-command-center/compare/v0.8.0...v0.8.1

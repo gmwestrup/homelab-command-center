@@ -19,9 +19,9 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import __version__, apps, home, identity, network, register, slides
+from . import __version__, apps, certificates, home, identity, network, qr, register, slides, summary, trends
 from .alerts import is_late, update_container_alerts
 from .backup import backup_bytes
 from .collector import collector_is_running, run_checks
@@ -72,6 +72,7 @@ def status_data(config: AppConfig) -> dict[str, Any]:
         "collector_running": collector_is_running(meta),
         "collector_at": meta.get("collector_at", ""),
         "hosts": hosts,
+        "certificates": certificates.listed(meta),
         "disk_limit": float(meta.get("disk_limit", 95)),
         "backup": json.loads(meta.get("backup") or "null"),
         "alerts_on": meta.get("alerts_on") == "1",
@@ -211,6 +212,20 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 if path.startswith("/api/slides/"):
                     mime, data = slides.photo(config.db, path[len("/api/slides/"):])
                     return self.send_data(data, mime=mime, picture=True)
+                if path == "/api/trends":
+                    span = parse_qs(urlsplit(self.path).query).get("range", ["week"])[0]
+                    return self.send_data(trends.series(config.db, span) | {"disks": trends.forecasts(config.db),
+                                                                            "week": summary.week(config.db),
+                                                                            "summary_day": config.db.all_meta().get("summary_day", "")})
+                if path.startswith("/api/qr/"):
+                    # Only for the address of an asset on this server, so it cannot be used to make codes for anything else.
+                    asset_id = unquote(path[len("/api/qr/"):])
+                    base = parse_qs(urlsplit(self.path).query).get("base", [""])[0]
+                    if not re.fullmatch(r"https?://[A-Za-z0-9.:\[\]-]{1,100}", base):
+                        raise KeyError("The address of this page was not understood")
+                    if asset_id not in {a["id"] for a in register.all_assets(config.db)}:
+                        raise KeyError("There is no such asset")
+                    return self.send_data(qr.svg(f"{base}/inventory?asset={quote(asset_id)}"), mime="image/svg+xml", picture=True)
                 if path == "/api/calendar":
                     return self.send_data(json.loads(config.db.all_meta().get("calendar") or "null"))
                 if path == "/api/history":
@@ -231,6 +246,10 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                     "/": ("home.html", "text/html"),
                     "/home.js": ("home.js", "text/javascript"),
                     "/history.js": ("history.js", "text/javascript"),
+                    "/trends": ("trends.html", "text/html"),
+                    "/trends.js": ("trends.js", "text/javascript"),
+                    "/labels": ("labels.html", "text/html"),
+                    "/labels.js": ("labels.js", "text/javascript"),
                     "/busy.js": ("busy.js", "text/javascript"),
                     "/calendar": ("calendar.html", "text/html"),
                     "/calendar.js": ("calendar.js", "text/javascript"),
@@ -253,6 +272,8 @@ def make_handler(config: AppConfig) -> type[BaseHTTPRequestHandler]:
                 self.send_data({"error": "Not found"}, 404)
             except KeyError as exc:
                 self.send_data({"error": str(exc.args[0]) if exc.args else "Not found"}, 404)
+            except ValueError as exc:
+                self.send_data({"error": str(exc)}, 400)
             except Exception:  # never leak internals to the browser
                 print("error handling GET", path, file=sys.stderr)
                 self.send_data({"error": "Internal error"}, 500)

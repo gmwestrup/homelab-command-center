@@ -7,7 +7,7 @@
 
 # Homelab Command Center
 
-![Version](https://img.shields.io/badge/version-0.9.1-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
+![Version](https://img.shields.io/badge/version-1.0.0-47264F) ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB) ![License](https://img.shields.io/badge/license-MIT-2F9E63) ![Status](https://img.shields.io/badge/status-early%20release-E2A23B)
 
 Know what you own. Know where it is. Know what is running.
 
@@ -29,9 +29,21 @@ One local app for your homelab. It keeps an asset register with lifecycle and wa
 - **Downloads.** Follows movies, shows, music and books from request to library, and shows what is stuck and why.
 - **NAS health.** Processor, memory, temperatures, disk space and RAID state for this machine and any other NAS or Linux box.
 - **What is keeping it busy.** Which containers work hardest on each NAS, and a notice when one stays busy.
+- **Trends.** How busy and how full each NAS was over time, and when a disk will be full.
+- **Labels.** Print QR codes for your equipment. Scan one to open its record.
+- **Certificates.** When the certificate of each https service ends.
 - **Alerts.** Tells you through ntfy, Discord or a webhook when a service or container goes down, and when it recovers.
 
 ## How it works
+
+![The Home page: weather, what needs attention, and buttons for your apps.](assets/screenshots/home.png)
+
+| | |
+|---|---|
+| ![The Trends page, with graphs for each NAS and when its disks will be full.](assets/screenshots/trends.png) | ![The Status page, with NAS health and watched devices.](assets/screenshots/status.png) |
+| ![The release calendar.](assets/screenshots/calendar.png) | ![Printing labels with QR codes.](assets/screenshots/labels.png) |
+
+The screenshots show invented data.
 
 ![Devices from your router, DHCP server or a scan wait in a review queue. You link each one to an asset.](assets/workflow.svg)
 
@@ -118,6 +130,18 @@ The same keys fill the **Calendar** page and **Playing now** on the Home page. N
 
 Command Center only reads. It never starts, retries, deletes or approves anything.
 
+## Trends and certificates
+
+The **Trends** page fills by itself. The first graphs appear after a few minutes, and the forecast for your disks after 7 days. Numbers are kept for 13 months.
+
+To follow the certificate of a website, add it on the **Status** page as a service with its https address. You are reminded 14 days before it ends. Certificates that a device made for itself are listed, but give no reminder.
+
+For a weekly summary as a message, set up alerts and set `CC_WEEKLY_SUMMARY` to a day such as `sunday`. It is sent after 9 in the morning, in the time zone of `TZ`.
+
+## Labels
+
+In the asset inventory, choose **Print labels**. Open Command Center with the address of your NAS first, not `localhost`, because that address goes into the code. In the print window, set the scale to 100% and the margins to none. If the address of your NAS ever changes, the codes have to be printed again.
+
 ## Photos
 
 With `CC_IMMICH_KEY`, the Home page shows a slideshow of 24 random photos that changes every hour. Archived, hidden and locked photos are never used. Set `CC_IMMICH_ALBUM` to the name of an album to show only that one. This is the better choice when other people can see the screen.
@@ -168,6 +192,8 @@ You get one message when a service or watched device fails two checks in a row, 
 | `CC_ALERT_FORMAT` | `ntfy`, `discord` or `json`. Only needed when it is not recognized. | automatic |
 | `CC_DISK_ALERT_PERCENT` | How full a disk may get before an alert | `95` |
 | `CC_DOWNLOAD_FREE_GB` | Alert when a download or media drive has less free space than this | `50` |
+| `CC_WEEKLY_SUMMARY` | Day for a weekly summary, such as `sunday`. Needs `CC_ALERT_URL`. | off |
+| `TZ` | Your time zone, such as `America/New_York` | UTC |
 | `CC_IMMICH_ALBUM` | Show only photos from this album | all photos |
 | `CC_TEMPEST` | `1` shows the weather from a Tempest station on your network | `0` |
 | `CC_TEMPEST_TOKEN` | Adds the forecast | not set |

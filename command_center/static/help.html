@@ -1,10 +1,10 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Help - Homelab Command Center</title><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="stylesheet" href="/style.css"></head><body>
-<aside><div class="brand"><img class="logo-img" src="/icon.svg" alt="" width="44" height="44"><div><strong>Homelab Command Center</strong><small>Version __VERSION__</small></div></div><nav><a href="/">Home</a><a href="/inventory#inventory">Asset inventory</a><a href="/inventory#discovery">Device observations</a><a href="/inventory#lifecycle">Lifecycle overview</a><a href="/inventory#exchange">Import / export</a><a href="/network">Network</a><a href="/status">Status</a><a href="/downloads">Downloads</a><a href="/calendar">Calendar</a><a class="active" href="/help">Help</a></nav><div class="side-bottom"><small>Your data stays on this device</small></div></aside>
+<aside><div class="brand"><img class="logo-img" src="/icon.svg" alt="" width="44" height="44"><div><strong>Homelab Command Center</strong><small>Version __VERSION__</small></div></div><nav><a href="/">Home</a><a href="/inventory#inventory">Asset inventory</a><a href="/inventory#discovery">Device observations</a><a href="/inventory#lifecycle">Lifecycle overview</a><a href="/inventory#exchange">Import / export</a><a href="/network">Network</a><a href="/status">Status</a><a href="/trends">Trends</a><a href="/downloads">Downloads</a><a href="/calendar">Calendar</a><a class="active" href="/help">Help</a></nav><div class="side-bottom"><small>Your data stays on this device</small></div></aside>
 <main class="help">
 <header><div><p class="eyebrow">GUIDE</p><h1>Help</h1><p class="muted">How to use Homelab Command Center.</p></div><a class="button" href="https://github.com/gmwestrup/homelab-command-center" target="_blank" rel="noopener noreferrer">Project on GitHub</a></header>
 
 <section class="panel"><h2>On this page</h2>
-<ul class="toc"><li><a href="#start">Getting started</a></li><li><a href="#home">Home page</a></li><li><a href="#assets">Assets</a></li><li><a href="#devices">Devices found on your network</a></li><li><a href="#network">Network map</a></li><li><a href="#csv">Import and export</a></li><li><a href="#services">Services</a></li><li><a href="#containers">Containers</a></li><li><a href="#nas">NAS health</a></li><li><a href="#watching">Watching devices</a></li><li><a href="#history">History</a></li><li><a href="#downloads">Downloads</a></li><li><a href="#calendar">Calendar</a></li><li><a href="#photos">Photos</a></li><li><a href="#weather">Weather</a></li><li><a href="#alerts">Alerts</a></li><li><a href="#settings">Settings</a></li><li><a href="#backup">Back up and update</a></li><li><a href="#problems">Fixing problems</a></li></ul></section>
+<ul class="toc"><li><a href="#start">Getting started</a></li><li><a href="#home">Home page</a></li><li><a href="#assets">Assets</a></li><li><a href="#devices">Devices found on your network</a></li><li><a href="#network">Network map</a></li><li><a href="#csv">Import and export</a></li><li><a href="#services">Services</a></li><li><a href="#containers">Containers</a></li><li><a href="#nas">NAS health</a></li><li><a href="#watching">Watching devices</a></li><li><a href="#history">History</a></li><li><a href="#downloads">Downloads</a></li><li><a href="#calendar">Calendar</a></li><li><a href="#photos">Photos</a></li><li><a href="#weather">Weather</a></li><li><a href="#trends">Trends</a></li><li><a href="#certificates">Certificates</a></li><li><a href="#labels">Labels</a></li><li><a href="#alerts">Alerts</a></li><li><a href="#settings">Settings</a></li><li><a href="#backup">Back up and update</a></li><li><a href="#problems">Fixing problems</a></li></ul></section>
 
 <section class="panel" id="start"><h2>Getting started</h2>
 <ol><li>On <a href="/status">Status</a>, choose <strong>Watch all with a port</strong> to start checking your containers, or <strong>+ Add service</strong> for anything else.</li>
@@ -120,6 +120,23 @@
 <p>If you have a Tempest station, set <code>CC_TEMPEST</code> to <code>1</code>. Its hub announces each reading on your network, so the current weather needs no account.</p>
 <p>For the forecast, sign in at tempestwx.com, open <strong>Settings</strong>, then <strong>Data Authorizations</strong>, and create a token. Put it in <code>CC_TEMPEST_TOKEN</code>.</p>
 <p>“Nothing was heard from your Tempest hub” means its messages do not reach the collector. It must be on the same network as the hub, use host networking, and the firewall of your NAS must let UDP port <code>50222</code> in. With a token, the weather comes from Tempest's website when the hub is not heard.</p></section>
+
+<section class="panel" id="trends"><h2>Trends</h2>
+<p><a href="/trends">Trends</a> shows how busy and how full each NAS was. It starts recording when you install this version, so the graphs fill over time.</p>
+<p><strong>Full</strong> says when a disk will be full if it keeps growing as it did in the last 30 days. It needs 7 days of numbers first. One large copy or cleanup hardly changes it. Home warns you when a disk has less than six weeks left.</p>
+<h3>Get the week as a message</h3>
+<p>Set up <a href="#alerts">alerts</a>, then set <code>CC_WEEKLY_SUMMARY</code> to a day such as <code>sunday</code>, and <code>TZ</code> to your time zone, such as <code>America/New_York</code>. It is sent after 9 in the morning.</p></section>
+
+<section class="panel" id="certificates"><h2>Certificates</h2>
+<p>A website with an expired certificate shows a warning to everyone who visits it. To keep an eye on one, add it on <a href="/status">Status</a> as a service with its full address, such as <code>https://example.com</code>. You are reminded 14 days before it ends. Most certificates are renewed well before that, so a reminder means that something did not work.</p>
+<p>“Made by the device itself” is normal for a NAS or router at home. Those give no reminder.</p></section>
+
+<section class="panel" id="labels"><h2>Labels</h2>
+<ol><li>Open Command Center with the address of your NAS, not <code>localhost</code>. That address goes into the code.</li>
+<li>In the <a href="/inventory">asset inventory</a>, choose <strong>Print labels</strong>.</li>
+<li>Choose the assets and your paper. If part of a sheet is used, fill in <strong>Labels already used</strong>.</li>
+<li>Choose <strong>Print</strong>. In the print window, set the scale to 100% and the margins to none. Try it on plain paper first.</li></ol>
+<p>Scan a label with the camera of your phone while it is on your home network, and sign in. The record of that asset opens.</p></section>
 
 <section class="panel" id="alerts"><h2>Alerts</h2>
 <p>The easiest way is ntfy, a free phone app that needs no account.</p>

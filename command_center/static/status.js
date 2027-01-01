@@ -226,6 +226,15 @@ function render() {
   $('device-tiles').replaceChildren(...devices.map(deviceTile));
   $('devices-empty').hidden = !!devices.length;
   $('hosts').replaceChildren(...data.hosts.map(hostCard));
+  $('certificates').hidden = !data.certificates.length;
+  $('certificate-rows').replaceChildren(...data.certificates.map(item => {
+    const row = el('div', null, 'home-line');
+    const day = new Date(item.until).toLocaleDateString([], {dateStyle: 'medium'});
+    const left = item.days < 0 ? `ended on ${day}` : `until ${day}, ${item.days} ${item.days === 1 ? 'day' : 'days'} left`;
+    row.append(el('span', item.name, 'asset-name'), el('span', left + (item.own ? ' · made by the device itself' : ''), 'sub'));
+    if (item.soon) row.append(el('span', item.days < 0 ? 'ended' : 'ends soon', 'pill waiting'));
+    return row;
+  }));
   $('hosts-empty').hidden = !!data.hosts.length;
   $('service-rows').replaceChildren(...services.map(serviceRow));
   $('service-table').hidden = !services.length;

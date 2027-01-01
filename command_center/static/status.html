@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Status - Homelab Command Center</title><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="stylesheet" href="/style.css"><script src="/history.js" defer></script><script src="/busy.js" defer></script><script src="/status.js" defer></script></head><body>
-<aside><div class="brand"><img class="logo-img" src="/icon.svg" alt="" width="44" height="44"><div><strong>Homelab Command Center</strong><small>Version __VERSION__</small></div></div><nav><a href="/">Home</a><a href="/inventory#inventory">Asset inventory</a><a href="/inventory#discovery">Device observations</a><a href="/inventory#lifecycle">Lifecycle overview</a><a href="/inventory#exchange">Import / export</a><a href="/network">Network</a><a class="active" href="/status">Status</a><a href="/downloads">Downloads</a><a href="/calendar">Calendar</a><a href="/help">Help</a></nav><div class="side-bottom"><small>Your data stays on this device</small></div></aside>
+<aside><div class="brand"><img class="logo-img" src="/icon.svg" alt="" width="44" height="44"><div><strong>Homelab Command Center</strong><small>Version __VERSION__</small></div></div><nav><a href="/">Home</a><a href="/inventory#inventory">Asset inventory</a><a href="/inventory#discovery">Device observations</a><a href="/inventory#lifecycle">Lifecycle overview</a><a href="/inventory#exchange">Import / export</a><a href="/network">Network</a><a class="active" href="/status">Status</a><a href="/trends">Trends</a><a href="/downloads">Downloads</a><a href="/calendar">Calendar</a><a href="/help">Help</a></nav><div class="side-bottom"><small>Your data stays on this device</small></div></aside>
 <main>
 <header><div><p class="eyebrow">MONITORING</p><h1>Status</h1><p id="checked" class="muted"></p></div><div class="actions"><button id="test-alert" hidden>Send test alert</button><button id="check-now" class="primary">Check now</button></div></header>
 <div id="notice" class="notice" role="status" hidden></div>
@@ -24,6 +24,10 @@
   <p id="message" class="feedback" role="status"></p>
   <div class="table-wrap" id="service-table"><table class="status-table"><thead><tr><th class="w-18">Name</th><th class="w-15">Status</th><th class="w-25">Recent checks</th><th class="w-30">Detail</th><th></th></tr></thead><tbody id="service-rows"></tbody></table></div>
   <p id="service-empty" class="empty" hidden>No services yet. Add one here, or use “Watch” next to a container below.</p>
+</section>
+<section class="panel" aria-labelledby="certificates-title" id="certificates" hidden>
+  <div class="panel-head"><div><h2 id="certificates-title">Certificates</h2><p class="muted">Of every service above whose address starts with https. Checked twice a day.</p></div></div>
+  <div id="certificate-rows" class="home-list"></div>
 </section>
 <section class="panel status-panel" aria-labelledby="containers-title" id="containers">
   <div class="panel-head"><div><h2 id="containers-title">Containers</h2><p id="containers-at" class="muted"></p></div><div class="actions"><input id="filter" class="search-small" type="search" placeholder="Find a container" aria-label="Find a container"><button id="watch-all">Watch all with a port</button></div></div>

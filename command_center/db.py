@@ -106,6 +106,11 @@ ADDITIONAL_SQL = (
         name TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL, version TEXT NOT NULL,
         own INTEGER NOT NULL DEFAULT 0, address TEXT NOT NULL, checked_at TEXT NOT NULL
     )""",
+    # Reports of each machine over time. at is in seconds. hourly = 1 is the average of one hour.
+    """CREATE TABLE IF NOT EXISTS host_samples (
+        host TEXT NOT NULL, at INTEGER NOT NULL, cpu REAL, memory REAL, temp REAL,
+        disks TEXT NOT NULL, hourly INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (host, at)
+    )""",
     "CREATE TABLE IF NOT EXISTS watched_assets (asset_id TEXT PRIMARY KEY)",
     """CREATE TABLE IF NOT EXISTS link_history (
         id INTEGER PRIMARY KEY,
@@ -317,6 +322,16 @@ class Database:
 
     # Notes shared by the web page and the collector ---------------------------
 
+    def new_devices_since(self, since: str) -> int:
+        with self.connect() as db:
+            return db.execute("SELECT COUNT(DISTINCT mac) FROM sightings WHERE is_new = 1 AND first_seen >= ?", (since,)).fetchone()[0]
+
+    def warranties_between(self, first: str, last: str) -> list[dict[str, Any]]:
+        with self.connect() as db:
+            return [dict(r) for r in db.execute(
+                "SELECT id, name, warranty_end FROM assets WHERE status != 'Retired' AND warranty_end BETWEEN ? AND ? "
+                "ORDER BY warranty_end", (first, last))]
+
     def icon_sources(self) -> dict[str, dict[str, Any]]:
         with self.connect() as db:
             return {r["name"]: dict(r) for r in db.execute("SELECT name, version, own, address, checked_at FROM app_icons")}
@@ -399,6 +414,7 @@ class Database:
         with self._write_lock, self.connect() as db:
             if not db.execute("DELETE FROM hosts WHERE name = ?", (name,)).rowcount:
                 raise KeyError("Machine not found")
+            db.execute("DELETE FROM host_samples WHERE host = ?", (name,))
 
     # Alerts -----------------------------------------------------------------
 

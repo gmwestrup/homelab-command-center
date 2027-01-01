@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import network, weather
+from . import network, trends, weather
 from .alerts import is_late
 from .apps import app_links
 from .collector import collector_is_running
@@ -22,6 +22,7 @@ AREAS = {
     "media": ("Download", "/downloads", "problem"),
     "backup": ("Backup", "/status", "problem"),
     "warranty": ("Warranty", "/inventory", "check"),
+    "certificate": ("Certificate", "/status#certificates", "check"),
 }
 
 
@@ -108,6 +109,10 @@ def attention(db: Database, meta: dict[str, str], view: dict[str, Any], now: dat
             task = next((t for t in (host.get("busy") or {}).get("tasks", []) if t["kind"] != "rest"), None)
             add("", "NAS", f"{host['name']} has been busy for {long}."
                 + (f" Most of the work: {task['name']} ({task['cpu']:.0f}%)" if task else ""), "/status#nas", since=since)
+    full = {k.split("|")[0].partition(":")[2] + k.split("|")[2] for k in db.open_alerts() if "|disk|" in k}
+    for disk in trends.soon_full(db, now):
+        if disk["host"] + disk["name"] not in full:  # that one is already full
+            add("", "NAS", disk["text"], "/trends")
     moved = [i for i in view["issues"] if i["kind"] == "moved"]
     if len(moved) > 2:
         add("", "Network", f"{len(moved)} devices have moved to another address", "/network")

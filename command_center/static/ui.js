@@ -210,7 +210,15 @@ $('observation-review-form').onsubmit = async event => {
   }
 };
 
-load();
+// A label with a QR code leads here with ?asset=…
+load().then(() => {
+  const wanted = new URLSearchParams(location.search).get('asset');
+  if (!wanted) return;
+  const asset = assets.find(item => item.id === wanted);
+  history.replaceState(null, '', '/inventory');
+  if (asset) openEditor(asset);
+  else $('message').textContent = 'The asset on this label is no longer in the register.';
+});
 loadObservations();
 
 // These menu links lead to parts of this page, so the highlight follows the address.

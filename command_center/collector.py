@@ -16,11 +16,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import apps, identity, media, network, slides, weather
+from . import apps, certificates, identity, media, network, slides, trends, weather
 from .alerts import (
     Alerter,
     deliver,
     note_busy,
+    update_certificate_alerts,
     update_container_alerts,
     update_device_alerts,
     update_host_alerts,
@@ -120,6 +121,7 @@ class Collector:
     backup_dir: Path | None = None
     weather: weather.Weather | None = None
     photo_album: str = ""
+    summary_day: str = ""  # the weekday of the weekly message, or empty
     backup_keep: int = 14
     _media_at: float = 0.0
     _home_at: float = -60.0
@@ -236,11 +238,18 @@ class Collector:
         self._media()
         update_media_alerts(self.db)
         update_warranty_alerts(self.db)
+        certificates.update(self.db)
+        update_certificate_alerts(self.db)
         self._health()
         update_host_alerts(self.db, self.disk_limit)
         note_busy(self.db)
+        trends.record(self.db)
+        trends.tidy(self.db)
         self._backup()
         deliver(self.db, self.alerter, self.disk_limit)
+        from .summary import send_when_due  # it uses this module
+
+        send_when_due(self.db, self.alerter, self.summary_day)
         self._calendar()
         self._playing()
         if self.weather:
@@ -282,6 +291,7 @@ class Collector:
         self.db.set_meta("disk_limit", str(self.disk_limit))
         if not self.weather:
             weather.forget(self.db)
+        self.db.set_meta("summary_day", self.summary_day if self.alerter else "")
         self.db.set_meta("alerts_on", "1" if self.alerter else "0")
         self.db.set_meta("collector_at", utcnow())
 

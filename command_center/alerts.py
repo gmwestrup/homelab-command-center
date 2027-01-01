@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-from . import media
+from . import certificates, media
 from .db import Database
 
 WARRANTY_DAYS = 30
@@ -163,15 +163,18 @@ def _warranties(db: Database) -> dict[str, str]:
     """Warranties that end within the next 30 days. Older ones are not news."""
     today = datetime.now().date()
     last = (today + timedelta(days=WARRANTY_DAYS)).isoformat()
-    with db.connect() as conn:
-        rows = conn.execute("SELECT id, name, warranty_end FROM assets WHERE status != 'Retired' "
-                            "AND warranty_end BETWEEN ? AND ?", (today.isoformat(), last)).fetchall()
+    rows = db.warranties_between(today.isoformat(), last)
     return {f"warranty:{r['id']}|{r['warranty_end']}": f"The warranty for {r['name']} ends on {r['warranty_end']}"
             for r in rows}
 
 
 def update_warranty_alerts(db: Database) -> None:
     for key, message in _warranties(db).items():
+        db.open_alert(key, message)
+
+
+def update_certificate_alerts(db: Database) -> None:
+    for key, message in certificates.ending(db.all_meta()).items():
         db.open_alert(key, message)
 
 
@@ -205,7 +208,7 @@ def deliver(db: Database, alerter: Alerter | None, disk_limit: float = 95) -> No
     downloads = _media_data(db)
     stuck = media.problems(downloads)
     app_errors = {k: a["error"] for k, a in downloads.get("apps", {}).items()}
-    warranties = _warranties(db)
+    dates = _warranties(db) | certificates.ending(db.all_meta())
 
     problems: list[tuple[str, str]] = []
     reminders: list[tuple[str, str]] = []
@@ -233,9 +236,9 @@ def deliver(db: Database, alerter: Alerter | None, disk_limit: float = 95) -> No
             gone = False
             recovered = not json.loads(db.all_meta().get("backup") or '{"error": ""}')["error"]
             good_news = "Backups work again"
-        elif kind == "warranty":
-            # It is a reminder: sent once, and quietly forgotten when the date has passed.
-            if key not in warranties:
+        elif kind in ("warranty", "certificate"):
+            # A reminder: sent once, and quietly forgotten when the date has passed or the certificate was renewed.
+            if key not in dates:
                 db.close_alert(key)
             elif alerter and not alert["sent"]:
                 reminders.append((key, alert["message"]))

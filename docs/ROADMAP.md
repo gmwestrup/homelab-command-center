@@ -45,15 +45,18 @@
 ## 0.8.1
 - Processor and memory bars for each NAS on the Home page
 
-## 0.9.1 (this release)
+## 0.9.1
 - What is keeping a NAS busy
 - Weather from a Tempest station, and a clock
 - Photo slideshow from Immich, and indexer status from Prowlarr
 
+## 1.0.0 (this release)
+- Trends over time, and when a disk will be full
+- Labels with a QR code
+- Certificates that end soon
+- Weekly summary
+
 ## Later
-- Graphs of processor, memory and disk over time, and when a disk will be full
-- QR labels for assets
-- Certificate expiry dates
 - Read-only adapters for routers and switches that offer a supported API, verified per model
 - Accounts, roles and an audit log
 - HTTPS support and a Docker edition for production use

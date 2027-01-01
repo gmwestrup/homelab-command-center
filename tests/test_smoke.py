@@ -12,7 +12,7 @@ import sys
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1580,6 +1580,192 @@ def test_what_keeps_a_machine_busy():
     db.save_host(report(95), "local", utcnow())
     note_busy(db)
     assert texts() == []
+
+
+def _disk_report(name, used, cpu=10, size=1000, **more):
+    from command_center import health
+
+    return health.clean_report({"name": name, "cpu": cpu, "memory_used": 1, "memory_total": 4, "cpu_temp": 40, "volumes": [
+        {"name": "volume1", "total": size * 1e9, "used": used * 1e9, "free": (size - used) * 1e9, "percent": 100 * used / size}]} | more)
+
+
+def test_trends_and_when_a_disk_is_full():
+    from command_center import trends
+
+    db = fresh_db()
+    now = _later(0).replace(hour=12, minute=0, second=0, microsecond=0)
+    at = lambda days: (now - timedelta(days=days)).isoformat(timespec="seconds")
+    # 20 days with 10 GB more each day, and one big copy of 100 GB that was deleted the next day.
+    for day in range(20, -1, -1):
+        for hour in (6, 3, 0):
+            used = 600 - 10 * day + (100 if day == 9 else 0)
+            db.save_host(_disk_report("NAS", used, cpu=20 if hour else 50), "local", (now - timedelta(days=day, hours=hour)).isoformat(timespec="seconds"))
+            trends.record(db)
+    trends.record(db)  # the same report again is not counted twice
+    disk, = trends.forecasts(db, now)
+    assert 9.9e9 < disk["pace"] < 10.1e9 and disk["full_in"] == 40 and disk["week"] == 70e9  # the one big copy does NOT change the pace
+    assert "in about 6 weeks" in trends.soon_full(db, now)[0]["text"]
+    count = lambda: [tuple(r) for r in _rows(db, "SELECT hourly, COUNT(*) FROM host_samples GROUP BY hourly ORDER BY hourly")]
+    assert count() == [(0, 63)]
+    trends.tidy(db, now)
+    trends.tidy(db, now)
+    assert count() == [(0, 10), (1, 53)]  # only the last three days are kept in full, and nothing is lost
+    assert trends.forecasts(db, now)[0]["full_in"] == 40
+    week = trends.series(db, "week", now)["hosts"][0]["points"]
+    assert len(week) == 22 and {p[1] for p in week} == {20, 50} and week[0][2:] == [25, 40]
+    assert len(trends.series(db, "day", now)["hosts"][0]["points"]) == 4
+    try:
+        trends.series(db, "century", now)
+        raise AssertionError("an unknown range")
+    except ValueError:
+        pass
+    trends.tidy(db, now + timedelta(days=500))
+    assert count() == []
+    # Too little history, a disk that gets emptier, and one that was replaced by a larger one.
+    for days, used, size, full in ((range(3, -1, -1), lambda d: 600 - 10 * d, lambda d: 1000, None),
+                                   (range(20, -1, -1), lambda d: 300 + 10 * d, lambda d: 1000, None),
+                                   (range(20, -1, -1), lambda d: 500 - 10 * d, lambda d: 1000 if d > 3 else 4000, None)):
+        db.forget_host("NAS")
+        for day in days:
+            db.save_host(_disk_report("NAS", used(day), size=size(day)), "local", at(day))
+            trends.record(db)
+        assert trends.forecasts(db, now)[0]["full_in"] is full
+    assert [trends.in_words(d) for d in (0.5, 1, 5, 20, 90)] == ["within a day", "in about 1 day", "in about 5 days", "in about 3 weeks", "in about 3 months"]
+
+
+def _rows(db, sql):
+    with db.connect() as conn:
+        return conn.execute(sql).fetchall()
+
+
+def _certificate(start, end, issuer=b"Some CA", subject=b"host", version=True):
+    """Only the parts of a certificate that are read, in the real format."""
+    def item(kind, *parts):
+        data = b"".join(parts)
+        size = bytes([len(data)]) if len(data) < 128 else b"\x82" + len(data).to_bytes(2, "big")
+        return bytes([kind]) + size + data
+
+    when = lambda t: item(0x17, t[2:].encode()) if t < "2050" else item(0x18, t.encode())
+    return item(0x30, item(0x30, item(0xA0, item(2, b"\x02")) if version else b"", item(2, b"\x01"), item(0x30, b""), item(0x30, issuer),
+                           item(0x30, when(start), when(end)), item(0x30, subject), item(0x30, b"k" * 300)), item(0x30, b""))
+
+
+def test_certificates():
+    from command_center import certificates
+
+    read = certificates.read_certificate
+    found = read(_certificate("20310101000000Z", "20310401000000Z"))
+    assert found == {"from": "2031-01-01T00:00:00+00:00", "until": "2031-04-01T00:00:00+00:00", "own": False}
+    assert read(_certificate("20310101000000Z", "20610401000000Z", version=False))["until"].startswith("2061")
+    assert read(_certificate("19990101000000Z", "20310401000000Z", b"x", b"x")) == {
+        "from": "1999-01-01T00:00:00+00:00", "until": "2031-04-01T00:00:00+00:00", "own": True}
+    good = _certificate("20310101000000Z", "20310401000000Z")
+    for bad in (b"", b"0", good[:40], b"\x30\x84\xff\xff\xff\xff", b"<html>" * 50, good.replace(b"Z", b"?")):
+        try:
+            read(bad)
+            raise AssertionError(bad[:20])
+        except ValueError:
+            pass
+    db = fresh_db()
+    for name, target in (("Site", "https://192.0.2.5"), ("Panel", "https://192.0.2.5:9443/x"), ("Plain", "http://192.0.2.6"), ("Dead", "https://192.0.2.7")):
+        db.add_service(name, target)
+    left, asked = {443: 10, 9443: 3}, []
+
+    def ask(host, port):
+        asked.append((host, port))
+        if host.endswith("7"):
+            raise OSError("no answer")
+        return {"from": _later(-60 * 24 * 80).isoformat(), "until": _later(60 * 24 * left[port] + 5).isoformat(), "own": port == 9443}
+
+    certificates.update(db, ask=ask)
+    assert sorted(asked) == [("192.0.2.5", 443), ("192.0.2.5", 9443), ("192.0.2.7", 443)]
+    certificates.update(db, ask=ask)
+    assert len(asked) == 3  # not every round
+    assert [(c["name"], c["days"], c["soon"]) for c in certificates.listed(db.all_meta())] == [("Panel", 3, True), ("Site", 10, True)]
+    Collector(db=db).announce()
+    from command_center.alerts import update_certificate_alerts
+
+    update_certificate_alerts(db)
+    assert [k.split("|")[0] for k in db.open_alerts()] == ["certificate:Site"]  # NOT the one that a device made for itself
+    assert home.overview(db)["items"][0]["area"] == "Certificate"
+    sent = []
+    alerter = type("A", (), {"send": lambda self, title, text: sent.append((title, text))})()
+    deliver(db, alerter)
+    deliver(db, alerter)
+    assert len(sent) == 1 and sent[0][0] == "Reminder"
+    left[443] = 89  # it was renewed
+    certificates.update(db, _later(60 * 13), ask)
+    deliver(db, alerter)
+    assert len(sent) == 1 and db.open_alerts() == {}
+    db.remove_service("Site")
+    certificates.update(db, ask=ask)
+    assert set(json.loads(db.all_meta()["certificates"])) == {"Panel", "Dead"}
+
+
+def test_weekly_summary():
+    from command_center import summary, trends
+
+    assert summary.parse_weekday("Sun") == summary.parse_weekday(" sunday ") == "sunday" and summary.parse_weekday("0") == ""
+    for bad in ("x", "t", "1", "someday"):
+        try:
+            summary.parse_weekday(bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    db = fresh_db()
+    assert summary.week(db) == []
+    now = _later(0)
+    at = lambda minutes: (now - timedelta(minutes=minutes)).isoformat(timespec="seconds")
+    for name in ("Web", "Other"):
+        db.add_service(name, "127.0.0.1:1")
+    for ago, status in ((600, "up"), (500, "down"), (490, "down"), (400, "up")):
+        db.record_service_check("Web", status, "x", at(ago))
+    for day in range(10, -1, -1):
+        db.save_host(_disk_report("NAS", 900 - 10 * day), "local", at(60 * 24 * day))
+        trends.record(db)
+    register.put(db, {"name": "Old switch", "warranty_end": (now + timedelta(days=9)).date().isoformat()})
+    lines = {line["area"]: line for line in summary.week(db, now)}
+    assert lines["Outages"]["text"] == "1 outage of 1 service or device. Web dropped out most: 1 time."
+    assert lines["Disks"]["text"] == "NAS volume1: 70 GB more than a week ago, 90% full. Full in about 10 days at this pace." and lines["Disks"]["level"] == "check"
+    assert "Old switch" in lines["Warranty"]["text"]
+    sent = []
+    alerter = type("A", (), {"send": lambda self, title, text: sent.append(text)})()
+    broken = type("A", (), {"send": lambda self, title, text: (_ for _ in ()).throw(OSError())})()
+    sunday = datetime(2031, 1, 5, 9, 1, tzinfo=timezone.utc)
+    send = lambda when, by=alerter, day="sunday": summary.send_when_due(db, by, day, when)
+    assert not send(sunday - timedelta(hours=1)) and not send(sunday + timedelta(days=1)) and not send(sunday, day="") and not send(sunday, None)
+    assert not send(sunday, broken) and send(sunday) and not send(sunday + timedelta(hours=3)) and len(sent) == 1
+    assert send(sunday + timedelta(days=7))
+
+
+def test_labels_and_codes():
+    from command_center import qr
+
+    # A known example, worked out in many tutorials: these are its correction bytes.
+    assert qr._correction([32, 91, 11, 120, 209, 114, 220, 77, 67, 64, 236, 17, 236, 17, 236, 17], 10) == [196, 35, 39, 119, 235, 215, 231, 226, 93, 23]
+    assert qr._remainder(0b00101, 0x537, 10) ^ (5 << 10) ^ 0x5412 == 0b100000011001110  # the table in the standard
+    assert 7 << 12 | qr._remainder(7, 0x1F25, 12) == 0b000111110010010100
+    assert [len(qr.matrix("x" * n)) for n in (1, 14, 15, 84, 213)] == [21, 21, 25, 37, 57]
+    try:
+        qr.matrix("x" * 214)
+        raise AssertionError("too long")
+    except ValueError:
+        pass
+    db = fresh_db()
+    asset = register.put(db, {"name": "NAS"})
+    server = _serve(AppConfig(db=db))
+    get = lambda path: _request(server, "GET", path)
+    try:
+        status, body = get(f"/api/qr/{asset['id']}?base=http://192.168.1.5:80")
+        assert status == 200 and (body.encode() if isinstance(body, str) else body) == qr.svg(f"http://192.168.1.5:80/inventory?asset={asset['id']}")
+        for path in (f"/api/qr/{asset['id']}?base=javascript:alert(1)", f"/api/qr/{asset['id']}", "/api/qr/nope?base=http://x", f"/api/qr/{asset['id']}?base=http://x/%3Cb"):
+            assert get(path)[0] == 404, path
+        for path in ("/labels", "/labels.js", "/trends", "/trends.js", "/api/trends", "/api/trends?range=year"):
+            assert get(path)[0] == 200, path
+        assert get("/api/trends?range=century")[0] == 400
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_public_ranges_are_refused_without_stopping_the_rest():

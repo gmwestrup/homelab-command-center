@@ -19,6 +19,7 @@ from .discovery import DiscoveryError, filter_scope, parse_ip_neigh, parse_live_
 from .health import host_name, run_agent
 from .media import load_apps
 from .network import sweep_targets
+from .summary import parse_weekday
 from .weather import Weather
 from .oui import load_oui_csv
 from .services import parse_service_list
@@ -141,6 +142,7 @@ def _collector(db: Database, args: argparse.Namespace) -> Collector:
         backup_dir=Path(folder) if (folder := os.environ.get("CC_BACKUP_DIR", "").strip()) else None,
         backup_keep=_backup_keep(),
         weather=_weather(db),
+        summary_day=parse_weekday(os.environ.get("CC_WEEKLY_SUMMARY")),
         photo_album=os.environ.get("CC_IMMICH_ALBUM", "").strip(),
     )
 

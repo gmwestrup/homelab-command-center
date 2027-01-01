@@ -47,6 +47,8 @@ services:
       CC_ALERT_URL: "${CC_ALERT_URL:-}"
       CC_ALERT_TOKEN: "${CC_ALERT_TOKEN:-}"
       CC_ALERT_FORMAT: "${CC_ALERT_FORMAT:-}"
+      CC_WEEKLY_SUMMARY: "${CC_WEEKLY_SUMMARY:-}"   # a day, such as sunday
+      TZ: "${TZ:-}"                                 # such as America/New_York
       # Downloads page. Every app is optional. See README for the _URL settings.
       CC_SEERR_KEY: "${CC_SEERR_KEY:-}"
       CC_RADARR_KEY: "${CC_RADARR_KEY:-}"

@@ -10,6 +10,7 @@
 - It reads from the media apps you give it a key for, and sends them nothing but questions. Redirects are not followed, so a key cannot be passed on to another address.
 - It opens the page of each service to find its icon. It sends no password or key with that, and asks only the same machine, never another one or the internet.
 - With `CC_TEMPEST=1`, it listens on UDP port 50222. Anything on your network can send there, so a wrong reading is possible, but only numbers within a sensible range are kept. With `CC_TEMPEST_TOKEN`, it asks swd.weatherflow.com for a forecast every 15 minutes.
+- It connects to each https service twice a day to read until when its certificate is valid. Nothing else is sent.
 - It asks Docker for the processor, memory and disk use of each container. Only reading requests are sent.
 - It never changes a device, a network setting or a container.
 
@@ -21,6 +22,7 @@
 - **Mounting `/` at `/host`.** This is optional and read-only. Command Center uses it only to find volumes and ask for their size. It runs as an ordinary user, but any file that every user may read could be read through it. To avoid that, mount one folder from each volume instead, for example `/volume1/some-folder:/host/volume1:ro`.
 - **Agent token.** `CC_AGENT_TOKEN` allows only sending health reports. It cannot read or change anything else. It travels unencrypted over plain HTTP, like the password, so do not use the same text for both.
 - **Keys of other apps.** `CC_RADARR_KEY` and the others usually allow full control of that app, even though Command Center only reads. They stay in the collector's settings. They are not stored in the database, shown on a page or printed in the log. Anyone who can see the settings of your containers can read them. Titles of what you download are stored in the database and appear in alerts. Who is watching what in Plex is shown on the Home page to anyone who can sign in, and only the latest answer is stored.
+- **Labels.** A QR code holds the address of Command Center on your network and the number of the asset. Opening it still takes your password.
 - **Photos.** Small versions of 24 photos are kept in the `slides` folder next to the database, readable by anyone who can sign in or open that folder. They are replaced every hour, deleted when you remove the Immich key, and not part of the backups.
 - **`pid: host`.** Optional. It lets the collector see the names of all programs on the machine, and it weakens the separation between that container and the machine.
 - **Alerts.** Alerts contain service and container names. On a public service such as ntfy.sh, anyone who knows the topic name can read them, so choose a long random one or run your own.
